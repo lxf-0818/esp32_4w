@@ -1,0 +1,28 @@
+Option 1: Compact IR LED Module (Best for this kit)
+
+DORHEA 3W 850nm IR LED Module – Pre-made IR illuminator with light sensor for automatic night/day switching
+
+Connects directly to GPIO pins on the ESP32
+
+Range: ~3 meters (10 feet)
+
+Low power draw
+
+Cost: ~$7
+
+Yes, you can add GPS to your Freenove 4WD Car Kit for ESP32 and make it follow GPS coordinates autonomously. Here's what you need:
+GPS Module Options (both work with ESP32):
+•
+GY-NEO6MV2 GPS Module – $9–16 for 2-pack, industry standard
+•
+GT-U7 Module – $19 for 2-pack, better sensitivity in urban/jungle environments
+Integration Steps:
+1.
+1.
+Connect GPS to ESP32 – Use UART serial pins (RX/TX) with voltage divider (3.3V compatible)
+2.
+Add GPS Library – Install TinyGPS++ library in PlatformIO
+3.
+Parse Coordinates – Read NMEA sentences from GPS module
+4.
+Autonomous Navigation – Use servo motors to steer toward target waypoints with distance calculations
