@@ -48,7 +48,6 @@ TaskHandle_t led_strip_task_handle;
 Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
 
 void taskLedStrip(void *pvParameters);
-void Servo_Setup(void);
 void PCA9685_Setup();
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 
@@ -57,7 +56,11 @@ void setup()
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
                         //  Servo_Setup();        // Servo is an i2c device this snip was missing in 01.6_WS2812.cpp example code from Freenova
   PCA9685_Setup();      // PCA9685 chip initializes
+  Buzzer_Setup();       // Buzzer initialization function
+  Buzzer_Alert(4, 3);   // Control the buzzer to sound 3 times, 4 sounds each time
+  
 
+  //Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
   if (strip.begin()) // Instantiate WS2812 object
   {
     strip.setBrightness(10); // Set the brightness of WS2812
@@ -98,8 +101,8 @@ void loop()
     }
 
     // Apply the same target angle to both steering servos.
-   // Servo_1_Angle(current_servo_angle);
-   // Servo_2_Angle(current_servo_angle);
+    // Servo_1_Angle(current_servo_angle);
+    // Servo_2_Angle(current_servo_angle);
 
     Motor_Move(1000, 1000, 1000, 1000);
     Motor_Move(0, 0, 0, 0); // stop
