@@ -55,8 +55,8 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
-//  Servo_Setup();        // Servo is an i2c device this snip was missing in 01.6_WS2812.cpp example code from Freenova
- PCA9685_Setup();      // PCA9685 chip initializes
+                        //  Servo_Setup();        // Servo is an i2c device this snip was missing in 01.6_WS2812.cpp example code from Freenova
+  PCA9685_Setup();      // PCA9685 chip initializes
 
   if (strip.begin()) // Instantiate WS2812 object
   {
@@ -97,12 +97,12 @@ void loop()
       servo_direction = 1;
     }
 
-     Motor_Move(1000, 1000, 1000, 1000);
-
-     Motor_Move(0, 0, 0, 0);
     // Apply the same target angle to both steering servos.
-    Servo_1_Angle(current_servo_angle);
-    Servo_2_Angle(current_servo_angle);
+   // Servo_1_Angle(current_servo_angle);
+   // Servo_2_Angle(current_servo_angle);
+
+    Motor_Move(1000, 1000, 1000, 1000);
+    Motor_Move(0, 0, 0, 0); // stop
   }
 }
 

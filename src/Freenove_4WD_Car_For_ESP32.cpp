@@ -40,8 +40,19 @@ void PCA9685_Setup(void)
   Wire.begin(PCA9685_SDA, PCA9685_SCL);
 
   Wire.beginTransmission(PCA9685_ADDRESS);
+  /*
+  These two writes send a register address and its value to the PCA9685 over I²C.
+
+  1) 0x00 selects register 0x00 (MODE1); 
+  2) 0x00 writes zero to that register. 
+
+  In this setup, that puts the chip’s mode bits in their default-zero state,
+  including clearing SLEEP so the device is not left in sleep mode.
+  */
+
   Wire.write(0x00);
   Wire.write(0x00);
+  
   Wire.endTransmission();
 
   pca9685.setupSingleDevice(Wire, PCA9685_ADDRESS);
