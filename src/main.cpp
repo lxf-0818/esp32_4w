@@ -26,8 +26,9 @@
  */
 
 #include <Arduino.h>
+#include <array>
 #include <Freenove_WS2812_Lib_for_ESP32.h>
-#include "Freenove_4WD_Car_For_ESP32.h"
+#include <Freenove_4WD_Car_For_ESP32.h>
 
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
@@ -50,62 +51,54 @@ Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNE
 void taskLedStrip(void *pvParameters);
 void PCA9685_Setup();
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
+std::array<float, 3> get_distance(int angle_offset_mode);
+void Motor_Turn_Left(int speed, unsigned long duration_ms);
+void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);
 
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
-                        //  Servo_Setup();        // Servo is an i2c device this snip was missing in 01.6_WS2812.cpp example code from Freenova
-  PCA9685_Setup();      // PCA9685 chip initializes
-  Buzzer_Setup();       // Buzzer initialization function
-  Buzzer_Alert(4, 3);   // Control the buzzer to sound 3 times, 4 sounds each time
-  
-
-  //Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
-  if (strip.begin()) // Instantiate WS2812 object
+  if (strip.begin())    // Instantiate WS2812 object
   {
-    strip.setBrightness(10); // Set the brightness of WS2812
     xTaskCreatePinnedToCore(taskLedStrip, "ledStrip", TASK_STACK_SIZE,
                             (uint32_t *)&led_strip_delay, 1,
                             &led_strip_task_handle, 0);
   }
   else
-  {
     Serial.printf("WS2812 init failed on GPIO %d. LED task disabled.\n", LEDS_PIN);
-  }
 
-  Servo_1_Angle(current_servo_angle);
-  Servo_2_Angle(current_servo_angle);
+  // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() corrupts !
+  Ultrasonic_Setup();
+  PCA9685_Setup();    // PCA9685 chip initializes
+  Buzzer_Setup();     // Buzzer initialization function
+  Buzzer_Alert(4, 3); // Control the buzzer to sound 3 times, 4 sounds each time
   Serial.println("hello world");
 }
 
 void loop()
 {
-  // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
-  const uint32_t now = millis();
-  if (now - last_servo_step_ms >= SERVO_STEP_MS)
+  const auto distance = get_distance(1);      //Get multiple Angle distance data
+  if (distance[READ_CENTER] > OBSTACLE_DISTANCE)        //There is no obstacle within 40cm of the front of the car
   {
-    last_servo_step_ms = now;
-    // Advance the target angle in the current sweep direction.
-    current_servo_angle += servo_direction * SERVO_STEP_DEG;
-
-    // Bounce at the configured limits to create a continuous back-and-forth sweep.
-    if (current_servo_angle >= SERVO_MAX_ANGLE)
-    {
-      current_servo_angle = SERVO_MAX_ANGLE;
-      servo_direction = -1;
-    }
-    else if (current_servo_angle <= SERVO_MIN_ANGLE)
-    {
-      current_servo_angle = SERVO_MIN_ANGLE;
-      servo_direction = 1;
-    }
-
-    // Apply the same target angle to both steering servos.
-    // Servo_1_Angle(current_servo_angle);
-    // Servo_2_Angle(current_servo_angle);
-
-    Motor_Move(1000, 1000, 1000, 1000);
-    Motor_Move(0, 0, 0, 0); // stop
+    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)  //There is an obstacle on the right
+      Motor_Move(-1000, -1000, 2000, 2000);
+    else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW)  //There is an obstacle on the left
+      Motor_Move(2000, 2000, -1000, -1000);
+    else  //There are no obstacles around
+      Motor_Move(1000, 1000, 1000, 1000);
+    delay(20);
+  }
+  else if (distance[READ_CENTER] < OBSTACLE_DISTANCE)  //There is an obstacle ahead
+  {
+    Motor_Move(0, 0, 0, 0);  //Stop the car to judge the situation
+    auto distance = get_distance(2);
+    if (distance[1] < OBSTACLE_DISTANCE_LOW)  //The car got too close to the obstacle
+      Motor_Move(-1000, -1000, -1000, -1000);
+    else if (distance[0] < distance[2])  //There is also an obstacle on the left
+      Motor_Move(2000, 2000, -2000, -2000);
+    else if (distance[0] > distance[2])  //There is also an obstacle on the right
+      Motor_Move(-2000, -2000, 2000, 2000);
+    delay(200);
   }
 }
 
@@ -113,6 +106,7 @@ void taskLedStrip(void *pvParameters)
 {
   uint32_t led_strip_delay = *((uint32_t *)pvParameters);
   const TickType_t xDelay = led_strip_delay / portTICK_PERIOD_MS;
+  strip.setBrightness(10); // Set the brightness of WS2812
 
   for (;;)
   {
@@ -126,4 +120,31 @@ void taskLedStrip(void *pvParameters)
       vTaskDelay(xDelay);
     }
   }
+}
+
+std::array<float, 3> get_distance(int angle_offset_mode)
+{
+  const int add_angle = (angle_offset_mode == 1) ? 0 : 30;
+  std::array<float, 3> distances;
+  // testing
+  //  distances[0] = 1; // Left
+  //  distances[1] = 2; // Center
+  //  distances[2] = 3; // Right
+
+  Servo_2_Angle(90);
+  Servo_1_Angle(120 + add_angle);
+  delay(100);
+  distances[READ_LEFT] = Get_Sonar(); // Left
+
+  Servo_1_Angle(90);
+  delay(100);
+  distances[READ_CENTER] = Get_Sonar(); // Center
+
+  Servo_1_Angle(60 - add_angle);
+  delay(100);
+  distances[READ_RIGHT] = Get_Sonar(); // Right
+
+  Servo_1_Angle(90);
+
+  return distances;
 }

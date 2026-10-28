@@ -22,16 +22,6 @@
 #define PIN_MOTOR_M4_IN1 10     // Define the positive pole of M4
 #define PIN_MOTOR_M4_IN2 11     // Define the negative pole of M4
 
-PCA9685 PCA9685_SERVO; // Instantiate a PCA9685 object
-
-// servo initialization
-void Servo_Setup(void)
-{
-  Wire.begin(PCA9685_SERVO_SDA, PCA9685_SERVO_SCL);
-  PCA9685_SERVO.setupSingleDevice(Wire, PCA9685_ADDRESS);
-  PCA9685_SERVO.setToFrequency(SERVO_FREQUENCY);
-}
-
 PCA9685 pca9685; // Instantiate a PCA9685 object
 
 // PCA9685 initialization
@@ -43,8 +33,8 @@ void PCA9685_Setup(void)
   /*
   These two writes send a register address and its value to the PCA9685 over I²C.
 
-  1) 0x00 selects register 0x00 (MODE1); 
-  2) 0x00 writes zero to that register. 
+  1) 0x00 selects register 0x00 (MODE1);
+  2) 0x00 writes zero to that register.
 
   In this setup, that puts the chip’s mode bits in their default-zero state,
   including clearing SLEEP so the device is not left in sleep mode.
@@ -52,7 +42,7 @@ void PCA9685_Setup(void)
 
   Wire.write(0x00);
   Wire.write(0x00);
-  
+
   Wire.endTransmission();
 
   pca9685.setupSingleDevice(Wire, PCA9685_ADDRESS);
@@ -111,6 +101,38 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
       delay(10);
     }
   }
+  // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
+  // const uint32_t now = millis();
+  // if (now - last_servo_step_ms >= SERVO_STEP_MS)
+  // {
+  //   Serial.print("Distance: " + String(Get_Sonar()) + "\n"); // Print ultrasonic distance
+  //   last_servo_step_ms = now;
+  //   // Advance the target angle in the current sweep direction.
+  //   current_servo_angle += servo_direction * SERVO_STEP_DEG;
+
+  //   // Bounce at the configured limits to create a continuous back-and-forth sweep.
+  //   if (current_servo_angle >= SERVO_MAX_ANGLE)
+  //   {
+  //     current_servo_angle = SERVO_MAX_ANGLE;
+  //     servo_direction = -1;
+  //   }
+  //   else if (current_servo_angle <= SERVO_MIN_ANGLE)
+  //   {
+  //     current_servo_angle = SERVO_MIN_ANGLE;
+  //     servo_direction = 1;
+  //   }
+
+  //   // Apply the same target angle to both steering servos.
+  //   Servo_1_Angle(current_servo_angle);
+  //   // Servo_2_Angle(current_servo_angle);
+
+  //   // Motor_Move(1000, 1000, 1000, 1000);
+  //   // Motor_Move(0, 0, 0, 0); // stop
+  //   Motor_Move(400, 1000, 400, 1000);
+  //   delay(500);
+  //   Motor_Move(0, 0, 0, 0);
+  //   Serial.print("Distance: " + String(Get_Sonar()) + "\n"); // Print ultrasonic distance
+  //   delay(1000);
 }
 
 // A function to control the car motor
@@ -165,6 +187,28 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN1, 0);
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN2, m4_speed);
   }
+}
+//
+// Example: Motor_Turn_Left(2000, 700); Adjust the duration to get a roughly 180° turn on your car and surface.
+
+// Pivot counterclockwise, then stop. Calibrate duration_ms for a 180-degree turn.
+void Motor_Turn_Left(int speed, unsigned long duration_ms)
+{
+  const int turn_speed = constrain(speed, 0, MOTOR_SPEED_MAX);
+  Serial.printf("turn left %d\n", speed);
+
+  Motor_Move(-turn_speed, -turn_speed, turn_speed, turn_speed);
+  delay(duration_ms);
+//  Motor_Move(0, 0, 0, 0);
+}
+// Pivot clockwise, then stop. Calibrate duration_ms for a 180-degree turn.
+void Motor_Turn_Around_Right(int speed, unsigned long duration_ms)
+{
+  const int turn_speed = constrain(speed, 0, MOTOR_SPEED_MAX);
+  Serial.printf("turn right %d\n", speed);
+  Motor_Move(turn_speed, turn_speed, -turn_speed, -turn_speed);
+  delay(duration_ms);
+ // Motor_Move(0, 0, 0, 0);
 }
 
 //////////////////////Buzzer drive area///////////////////////////////////

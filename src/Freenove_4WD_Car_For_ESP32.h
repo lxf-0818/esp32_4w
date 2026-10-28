@@ -13,8 +13,15 @@
 
 #define MOTOR_1_DIRECTION     1 //If the direction is reversed, change 1 to -1
 #define MOTOR_2_DIRECTION     1 //If the direction is reversed, change 1 to -1
-#define MOTOR_3_DIRECTION     1 //If the direction is reversed, change 1 to -1
-#define MOTOR_4_DIRECTION     1 //If the direction is reversed, change 1 to -1
+#define MOTOR_3_DIRECTION     -1 //If the direction is reversed, change 1 to -1
+#define MOTOR_4_DIRECTION     -1 //If the direction is reversed, change 1 to -1
+#define OBSTACLE_DISTANCE 40
+#define OBSTACLE_DISTANCE_LOW 20
+#define READ_LEFT 0
+#define READ_CENTER 1
+#define READ_RIGHT 2
+
+
 
 void PCA9685_Close_Com_Address(void);//Close the PCA9685 public address
 
@@ -24,6 +31,8 @@ void Servo_1_Angle(float angle);     //Set the rotation parameters of servo 1, a
 void Servo_2_Angle(float angle);     //Set the rotation parameters of servo 2, and the parameters are 0-180 degrees
 void Servo_Sweep(int servo_id, int angle_start, int angle_end);//Servo sweep function;
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);//A function to control the car motor
+void Motor_Turn_Left(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn
+void Motor_Turn_Around_Right(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn
 
 //////////////////////Buzzer drive area////////////////////////////////////
 void Buzzer_Setup(void);                //Buzzer initialization
