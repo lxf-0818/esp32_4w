@@ -54,6 +54,8 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 std::array<float, 3> get_distance(int angle_offset_mode);
 void Motor_Turn_Left(int speed, unsigned long duration_ms);
 void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);
+void Servo_Sweep(int servo_id, int angle_start, int angle_end);//Servo sweep function;
+
 
 void setup()
 {
@@ -72,6 +74,7 @@ void setup()
   PCA9685_Setup();    // PCA9685 chip initializes
   Buzzer_Setup();     // Buzzer initialization function
   Buzzer_Alert(4, 3); // Control the buzzer to sound 3 times, 4 sounds each time
+  Servo_Sweep(1, 50, 120);
   Serial.println("hello world");
 }
 
@@ -88,15 +91,15 @@ void loop()
       Motor_Move(1000, 1000, 1000, 1000);
     delay(20);
   }
-  else if (distance[READ_CENTER] < OBSTACLE_DISTANCE)  //There is an obstacle ahead
+  else                                                   //There is an obstacle ahead
   {
-    Motor_Move(0, 0, 0, 0);  //Stop the car to judge the situation
+    Motor_Move(0, 0, 0, 0);                              //Stop the car to judge the situation
     auto distance = get_distance(2);
-    if (distance[1] < OBSTACLE_DISTANCE_LOW)  //The car got too close to the obstacle
+    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)   //The car got too close to the obstacle
       Motor_Move(-1000, -1000, -1000, -1000);
-    else if (distance[0] < distance[2])  //There is also an obstacle on the left
+    else if (distance[READ_LEFT] < distance[READ_RIGHT]) //There is also an obstacle on the left
       Motor_Move(2000, 2000, -2000, -2000);
-    else if (distance[0] > distance[2])  //There is also an obstacle on the right
+    else                                                 //There is also an obstacle on the right
       Motor_Move(-2000, -2000, 2000, 2000);
     delay(200);
   }
