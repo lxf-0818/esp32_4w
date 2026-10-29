@@ -80,10 +80,10 @@ void setup()
 
 void loop()
 {
-  const auto distance = get_distance(1);      //Get multiple Angle distance data
+  const auto distance = get_distance(1);                //Get multiple Angle distance data
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE)        //There is no obstacle within 40cm of the front of the car
   {
-    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)  //There is an obstacle on the right
+    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)   //There is an obstacle on the right
       Motor_Move(-1000, -1000, 2000, 2000);
     else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW)  //There is an obstacle on the left
       Motor_Move(2000, 2000, -1000, -1000);
@@ -96,7 +96,7 @@ void loop()
     Motor_Move(0, 0, 0, 0);                              //Stop the car to judge the situation
     auto distance = get_distance(2);
     if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)   //The car got too close to the obstacle
-      Motor_Move(-1000, -1000, -1000, -1000);
+      Motor_Move(-1000, -1000, -1000, -1000);            // to reverse m 
     else if (distance[READ_LEFT] < distance[READ_RIGHT]) //There is also an obstacle on the left
       Motor_Move(2000, 2000, -2000, -2000);
     else                                                 //There is also an obstacle on the right
