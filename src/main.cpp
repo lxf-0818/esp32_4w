@@ -54,7 +54,6 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 std::array<float, 3> get_distance(int angle_offset_mode);
 void Motor_Turn_Left(int speed, unsigned long duration_ms);
 void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);
-void Servo_Sweep(int servo_id, int angle_start, int angle_end);//Servo sweep function;
 
 
 void setup()
@@ -69,18 +68,18 @@ void setup()
   else
     Serial.printf("WS2812 init failed on GPIO %d. LED task disabled.\n", LEDS_PIN);
 
-  // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() corrupts !
+  // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
   Ultrasonic_Setup();
   PCA9685_Setup();    // PCA9685 chip initializes
   Buzzer_Setup();     // Buzzer initialization function
   Buzzer_Alert(4, 3); // Control the buzzer to sound 3 times, 4 sounds each time
-  Servo_Sweep(1, 50, 120);
   Serial.println("hello world");
 }
 
 void loop()
 {
   const auto distance = get_distance(1);                //Get multiple Angle distance data
+  Serial.printf("left %f center %f right %f \n", distance[0],distance[1],distance[2]);
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE)        //There is no obstacle within 40cm of the front of the car
   {
     if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)   //There is an obstacle on the right
@@ -147,7 +146,7 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   delay(100);
   distances[READ_RIGHT] = Get_Sonar(); // Right
 
-  Servo_1_Angle(90);
+ // Servo_1_Angle(90);
 
   return distances;
 }
