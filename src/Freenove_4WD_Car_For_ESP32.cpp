@@ -88,6 +88,8 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
       else if (servo_id == 2)
         Servo_2_Angle(i);
       delay(10);
+                                                                                                                                              if (servo_id == 1)
+        Serial.printf("Angle: %d, distance: %.2f cm\n", i, Get_Sonar());
     }
   }
   if (angle_start < angle_end)
@@ -99,6 +101,8 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
       else if (servo_id == 2)
         Servo_2_Angle(i);
       delay(10);
+      if (servo_id == 1)
+        Serial.printf("Angle: %d, distance: %.2f cm\n", i, Get_Sonar());
     }
   }
   // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
