@@ -88,56 +88,101 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
       else if (servo_id == 2)
         Servo_2_Angle(i);
       delay(10);
-                                                                                                                                              if (servo_id == 1)
-        Serial.printf("Angle: %d, distance: %.2f cm\n", i, Get_Sonar());
+    }
+    if (angle_start < angle_end)
+    {
+      for (int i = angle_start; i <= angle_end; i++)
+      {
+        if (servo_id == 1)
+          Servo_1_Angle(i);
+        else if (servo_id == 2)
+          Servo_2_Angle(i);
+        delay(10);
+      }
+    }
+  }
+}
+
+std::array<float, 3> Servo_Sweep(int angle_start, int angle_end)
+{
+
+  // This line clamps angle_start to the valid range from 0 to 180 degrees.
+  // If the value is below 0, it becomes 0;
+  // if it is above 180, it becomes 180; otherwise, it stays unchanged.
+  // In the servo sweep, this prevents the requested starting angle from exceeding the servo’s allowed range.
+  angle_start = constrain(angle_start, 0, 180);
+  angle_end = constrain(angle_end, 0, 180);
+
+  Servo_1_Angle(90);
+  delay(100);
+  std::array<float, 3> distances;
+  distances[READ_CENTER] = {Get_Sonar()}; // Center
+
+  if (angle_start > angle_end)
+  {
+    for (int i = angle_start; i >= angle_end; i--)
+    {
+      Servo_1_Angle(i);
+      delay(10);
+      float x = Get_Sonar(); // Center
+      if (x >= 0 && x != 300)
+      {
+        distances[READ_LEFT] = x;
+        Serial.printf("Angle: %d, distance: %.2f cm\n", i, x);
+        break;
+      }
     }
   }
   if (angle_start < angle_end)
   {
     for (int i = angle_start; i <= angle_end; i++)
     {
-      if (servo_id == 1)
-        Servo_1_Angle(i);
-      else if (servo_id == 2)
-        Servo_2_Angle(i);
+      Servo_1_Angle(i);
       delay(10);
-      if (servo_id == 1)
-        Serial.printf("Angle: %d, distance: %.2f cm\n", i, Get_Sonar());
+      float x = Get_Sonar(); //
+      if (x >= 0 && x != 300)
+      {
+        distances[READ_RIGHT] = x;
+        Serial.printf("Angle: %d, distance: %.2f cm\n", i, x);
+        break;
+      }
     }
   }
-  // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
-  // const uint32_t now = millis();
-  // if (now - last_servo_step_ms >= SERVO_STEP_MS)
-  // {
-  //   Serial.print("Distance: " + String(Get_Sonar()) + "\n"); // Print ultrasonic distance
-  //   last_servo_step_ms = now;
-  //   // Advance the target angle in the current sweep direction.
-  //   current_servo_angle += servo_direction * SERVO_STEP_DEG;
-
-  //   // Bounce at the configured limits to create a continuous back-and-forth sweep.
-  //   if (current_servo_angle >= SERVO_MAX_ANGLE)
-  //   {
-  //     current_servo_angle = SERVO_MAX_ANGLE;
-  //     servo_direction = -1;
-  //   }
-  //   else if (current_servo_angle <= SERVO_MIN_ANGLE)
-  //   {
-  //     current_servo_angle = SERVO_MIN_ANGLE;
-  //     servo_direction = 1;
-  //   }
-
-  //   // Apply the same target angle to both steering servos.
-  //   Servo_1_Angle(current_servo_angle);
-  //   // Servo_2_Angle(current_servo_angle);
-
-  //   // Motor_Move(1000, 1000, 1000, 1000);
-  //   // Motor_Move(0, 0, 0, 0); // stop
-  //   Motor_Move(400, 1000, 400, 1000);
-  //   delay(500);
-  //   Motor_Move(0, 0, 0, 0);
-  //   Serial.print("Distance: " + String(Get_Sonar()) + "\n"); // Print ultrasonic distance
-  //   delay(1000);
+  return distances;
 }
+
+// Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
+// const uint32_t now = millis();
+// if (now - last_servo_step_ms >= SERVO_STEP_MS)
+// {
+//   Serial.print("Distance: " + String(Get_Sonar()) + "\n"); // Print ultrasonic distance
+//   last_servo_step_ms = now;
+//   // Advance the target angle in the current sweep direction.
+//   current_servo_angle += servo_direction * SERVO_STEP_DEG;
+
+//   // Bounce at the configured limits to create a continuous back-and-forth sweep.
+//   if (current_servo_angle >= SERVO_MAX_ANGLE)
+//   {
+//     current_servo_angle = SERVO_MAX_ANGLE;
+//     servo_direction = -1;
+//   }
+//   else if (current_servo_angle <= SERVO_MIN_ANGLE)
+//   {
+//     current_servo_angle = SERVO_MIN_ANGLE;
+//     servo_direction = 1;
+//   }
+
+//   // Apply the same target angle to both steering servos.
+//   Servo_1_Angle(current_servo_angle);
+//   // Servo_2_Angle(current_servo_angle);
+
+//   // Motor_Move(1000, 1000, 1000, 1000);
+//   // Motor_Move(0, 0, 0, 0); // stop
+//   Motor_Move(400, 1000, 400, 1000);
+//   delay(500);
+//   Motor_Move(0, 0, 0, 0);
+//   Serial.print("Distance: " + String(Get_Sonar()) + "\n"); // Print ultrasonic distance
+//   delay(1000);
 
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
@@ -203,7 +248,7 @@ void Motor_Turn_Left(int speed, unsigned long duration_ms)
 
   Motor_Move(-turn_speed, -turn_speed, turn_speed, turn_speed);
   delay(duration_ms);
-//  Motor_Move(0, 0, 0, 0);
+  //  Motor_Move(0, 0, 0, 0);
 }
 // Pivot clockwise, then stop. Calibrate duration_ms for a 180-degree turn.
 void Motor_Turn_Around_Right(int speed, unsigned long duration_ms)
@@ -212,7 +257,7 @@ void Motor_Turn_Around_Right(int speed, unsigned long duration_ms)
   Serial.printf("turn right %d\n", speed);
   Motor_Move(turn_speed, turn_speed, -turn_speed, -turn_speed);
   delay(duration_ms);
- // Motor_Move(0, 0, 0, 0);
+  // Motor_Move(0, 0, 0, 0);
 }
 
 //////////////////////Buzzer drive area///////////////////////////////////

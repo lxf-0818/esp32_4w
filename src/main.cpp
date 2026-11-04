@@ -75,7 +75,9 @@ void setup()
   PCA9685_Setup();    // PCA9685 chip initializes
   Buzzer_Setup();     // Buzzer initialization function
   Buzzer_Alert(4, 3); // Control the buzzer to sound 3 times, 4 sounds each time
-  Servo_Sweep(1, 0, 180);
+  const auto distance = Servo_Sweep( 0, 180);
+  Serial.printf("left %f center %f right %f \n", distance[0],distance[1],distance[2]);
+
   Serial.println("hello world");
 }
 
