@@ -103,53 +103,108 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
   }
 }
 
-std::array<float, 3> Servo_Sweep(int angle_start, int angle_end)
+// Scan the left side in 5-degree steps from 10 to 70 degrees, read the center
+// at 90 degrees, then scan the right side from 100 to 170 degrees. Each side
+// scan stops at its first sonar reading other than the 300 cm timeout value.
+// The returned array uses READ_LEFT, READ_CENTER, and READ_RIGHT indexes.
+// If no valid reading is found for left or right, the corresponding entry in the returned array
+// will remain at the default value (300), indicating no valid measurement was obtained.
+std::array<float, 3> Servo_Sweep()
 {
+  std::array<float, 3> distances = {300, 300, 300};
 
-  // This line clamps angle_start to the valid range from 0 to 180 degrees.
-  // If the value is below 0, it becomes 0;
-  // if it is above 180, it becomes 180; otherwise, it stays unchanged.
-  // In the servo sweep, this prevents the requested starting angle from exceeding the servo’s allowed range.
-  angle_start = constrain(angle_start, 0, 180);
-  angle_end = constrain(angle_end, 0, 180);
+  int angle_start = 10;
+  int angle_end = 80;
+
+  for (int i = angle_start; i <= angle_end; i += 5)
+  {
+    Servo_1_Angle(i);
+    delay(100);
+    const float reading = Get_Sonar();
+    if (reading >= 0 && reading != 300)
+    {
+      distances[READ_LEFT] = reading;
+      Serial.printf("left Angle: %d, distance: %.2f cm\n", i, reading);
+      break;
+    }
+  }
+  //return distances;
+
 
   Servo_1_Angle(90);
   delay(100);
-  std::array<float, 3> distances;
-  distances[READ_CENTER] = {Get_Sonar()}; // Center
+  distances[READ_CENTER] = Get_Sonar(); // Center
 
-  if (angle_start > angle_end)
+
+
+  angle_start = 100;
+  angle_end = 170;
+
+  for (int i = angle_start; i <= angle_end; i += 5)
   {
-    for (int i = angle_start; i >= angle_end; i--)
+    Servo_1_Angle(i);
+    delay(100);
+    const float reading = Get_Sonar();
+    if (reading >= 0 && reading != 300)
     {
-      Servo_1_Angle(i);
-      delay(10);
-      float x = Get_Sonar(); // Center
-      if (x >= 0 && x != 300)
-      {
-        distances[READ_LEFT] = x;
-        Serial.printf("Angle: %d, distance: %.2f cm\n", i, x);
-        break;
-      }
+      distances[READ_RIGHT] = reading;
+      Serial.printf("right Angle: %d, distance: %.2f cm\n", i, reading);
+      break;
     }
   }
-  if (angle_start < angle_end)
-  {
-    for (int i = angle_start; i <= angle_end; i++)
-    {
-      Servo_1_Angle(i);
-      delay(10);
-      float x = Get_Sonar(); //
-      if (x >= 0 && x != 300)
-      {
-        distances[READ_RIGHT] = x;
-        Serial.printf("Angle: %d, distance: %.2f cm\n", i, x);
-        break;
-      }
-    }
-  }
+
   return distances;
 }
+
+// std::array<float, 3> Servo_Sweep(int angle_start, int angle_end)
+// {
+
+//   // This line clamps angle_start to the valid range from 0 to 180 degrees.
+//   // If the value is below 0, it becomes 0;
+//   // if it is above 180, it becomes 180; otherwise, it stays unchanged.
+//   // In the servo sweep, this prevents the requested starting angle from exceeding the servo’s allowed range.
+//   angle_start = constrain(angle_start, 0, 180);
+//   angle_end = constrain(angle_end, 0, 180);
+
+//   Servo_1_Angle(90);
+//   delay(100);
+//   std::array<float, 3> distances;
+//   distances[READ_CENTER] = Get_Sonar(); // Center
+//   angle_start = 90;
+//   angle_end = 10;
+
+//   if (angle_start > angle_end)
+//   {
+//     for (int i = angle_start; i >= angle_end; i -= 5)
+//     {
+//       Servo_1_Angle(i);
+//       delay(10);
+//       const float reading = Get_Sonar();
+//       if (reading >= 0 && reading != 300)
+//       {
+//         distances[READ_LEFT] = reading;
+//         Serial.printf("Angle: %d, distance: %.2f cm\n", i, reading);
+//         break;
+//       }
+//     }
+//   }
+//   if (angle_start < angle_end)
+//   {
+//     for (int i = angle_start; i <= angle_end; i += 5)
+//     {
+//       Servo_1_Angle(i);
+//       delay(10);
+//       const float reading = Get_Sonar();
+//       if (reading >= 0 && reading != 300)
+//       {
+//         distances[READ_RIGHT] = reading;
+//         Serial.printf("Angle: %d, distance: %.2f cm\n", i, reading);
+//         break;
+//       }
+//     }
+//   }
+//   return distances;
+// }
 
 // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
 // const uint32_t now = millis();
@@ -356,6 +411,7 @@ void Ultrasonic_Setup(void)
 {
   pinMode(PIN_SONIC_TRIG, OUTPUT); // set trigPin to output mode
   pinMode(PIN_SONIC_ECHO, INPUT);  // set echoPin to input mode
+  int d = MAX_DISTANCE;
 }
 
 // Obtain ultrasonic distance data
