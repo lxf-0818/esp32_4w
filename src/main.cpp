@@ -20,13 +20,14 @@
  * - Main loop: Servo control with 1-second cycle (0° → 90°)
  * - ledStrip (core 0): Async LED animation task (~5ms update rate)
  *
- * @author Leon Freimour
+ * @author Leon Rosenfeild
  * @date 2026-10-10
  * @version 1.0.0
  */
 
 #include <Arduino.h>
 #include <array>
+#include <atomic>
 #include <Freenove_WS2812_Lib_for_ESP32.h>
 #include <Freenove_4WD_Car_For_ESP32.h>
 #include <Freenove_IR_Lib_for_ESP32.h>
@@ -44,6 +45,13 @@ constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
 constexpr int TURN_SPEED = 800;
+SemaphoreHandle_t xMutex_IR;
+
+// declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
+// The autonomous driving loop and LED task read it to decide whether to pause autonomous control and show
+// the override indicator. std::atomic makes those reads and writes safe across
+// tasks without needing a mutex just to access the flag.
+std::atomic<bool> ir_override_active{false};
 
 uint32_t led_strip_delay = LED_STRIP_DELAY_MS;
 uint32_t ir_task_delay = LED_STRIP_DELAY_MS;
@@ -56,25 +64,30 @@ Freenove_ESP32_IR_Recv ir_recv(RECV_PIN); // Create a class object used to recei
 
 void taskLedStrip(void *pvParameters);
 void handleControl(unsigned long value);
-
 void irTask(void *pvParameters);
 void PCA9685_Setup();
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
+bool setAutonomousServoAngles(float angle, bool set_second_servo = false);
+bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 std::array<float, 3> get_distance(int angle_offset_mode);
-void Motor_Turn_Left(int speed, unsigned long duration_ms);
-void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);
 
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
-  if (strip.begin())    // Instantiate WS2812 object
+
+  xMutex_IR = xSemaphoreCreateMutex();
+  if (xMutex_IR == NULL)
+  {
+    Serial.println("Mutex IR can not be created");
+  }
+  if (strip.begin()) // Instantiate WS2812 object
   {
     xTaskCreatePinnedToCore(taskLedStrip, "ledStrip", TASK_STACK_SIZE,
-                            (uint32_t *)&led_strip_delay, 1,
+                            (uint32_t *)&led_strip_delay, tskIDLE_PRIORITY,
                             &led_strip_task_handle, 0);
 
-    xTaskCreatePinnedToCore(irTask, "irTask", TASK_STACK_SIZE*2,
-                            (uint32_t *)&ir_task_delay, 2,
+    xTaskCreatePinnedToCore(irTask, "irTask", TASK_STACK_SIZE * 2,
+                            (uint32_t *)&ir_task_delay, configMAX_PRIORITIES - 1,
                             &ir_task_handle, 0);
   }
   else
@@ -91,29 +104,39 @@ void setup()
 
 void loop()
 {
+  if (ir_override_active.load())
+  {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return;
+  }
+
   const auto distance = get_distance(1); // Get multiple Angle distance data
   // const auto distance = Servo_Sweep();
-  Serial.printf("left %f center %f right %f \n", distance[0], distance[1], distance[2]);
+  //  Serial.printf("left %f center %f right %f \n", distance[0], distance[1], distance[2]);
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
-      Motor_Move(-DRIVE_SPEED, -DRIVE_SPEED, TURN_SPEED, TURN_SPEED);
+      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, TURN_SPEED, TURN_SPEED);
     else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
-      Motor_Move(TURN_SPEED, TURN_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
+      moveIfAutonomous(TURN_SPEED, TURN_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
     else // There are no obstacles around
-      Motor_Move(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
+      moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
     delay(10);
   }
   else // There is an obstacle ahead
   {
-    Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
+    if (!moveIfAutonomous(0, 0, 0, 0))
+      return;
     auto distance = get_distance(2);
-    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)                    // The car got too close to the obstacle
-      Motor_Move(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse m
-    else if (distance[READ_LEFT] < distance[READ_RIGHT])                  // There is also an obstacle on the left
-      Motor_Move(TURN_SPEED, TURN_SPEED, -TURN_SPEED, -TURN_SPEED);
+    if (ir_override_active.load())
+      return;
+
+    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)                          // The car got too close to the obstacle
+      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
+    else if (distance[READ_LEFT] < distance[READ_RIGHT])                        // There is also an obstacle on the left
+      moveIfAutonomous(TURN_SPEED, TURN_SPEED, -TURN_SPEED, -TURN_SPEED);
     else // There is also an obstacle on the right
-      Motor_Move(-TURN_SPEED, -TURN_SPEED, TURN_SPEED, TURN_SPEED);
+      moveIfAutonomous(-TURN_SPEED, -TURN_SPEED, TURN_SPEED, TURN_SPEED);
     delay(10);
   }
 }
@@ -123,32 +146,43 @@ void taskLedStrip(void *pvParameters)
   uint32_t led_strip_delay = *((uint32_t *)pvParameters);
   const TickType_t xDelay = led_strip_delay / portTICK_PERIOD_MS;
   strip.setBrightness(10); // Set the brightness of WS2812
+  uint8_t j = 0;
+  bool was_override_active = false;
 
   for (;;)
   {
-    for (int j = 0; j < 255; j += 2)
+    const bool override_active = ir_override_active.load();
+    if (override_active)
     {
       for (int i = 0; i < LEDS_COUNT; i++)
-      {
-        strip.setLedColorData(i, strip.Wheel((i * 256 / LEDS_COUNT + j) & 255)); // Set the color of the WS2812
-      }
-      strip.show(); // Call WS2812 to display colors
-      vTaskDelay(xDelay);
+        strip.setLedColorData(i, 0xFF0000);
+
+      if (!was_override_active)
+        strip.show();
     }
+    else
+    {
+      for (int i = 0; i < LEDS_COUNT; i++)
+        strip.setLedColorData(i, strip.Wheel((i * 256 / LEDS_COUNT + j) & 255));
+
+      strip.show();
+      j += 2;
+    }
+
+    was_override_active = override_active;
+    vTaskDelay(xDelay);
   }
 }
 
 void irTask(void *pvParameters)
 {
-
-  // uint32_t ir_task_delay = *((uint32_t *)pvParameters);
-  // const TickType_t xDelay = ir_task_delay / portTICK_PERIOD_MS;
+  // Poll the IR receiver and dispatch NEC commands every 5 ms.
   for (;;)
   {
-    ir_recv.task(); // Get IR receice data.
+    ir_recv.task();
     if (ir_recv.nec_available())
-    {                                // The data of the NEC protocol is checked
-      handleControl(ir_recv.data()); // Handle the commands from remote control'
+    {
+      handleControl(ir_recv.data());
     }
     vTaskDelay(pdMS_TO_TICKS(5));
   }
@@ -157,48 +191,168 @@ void irTask(void *pvParameters)
 std::array<float, 3> get_distance(int angle_offset_mode)
 {
   const int add_angle = (angle_offset_mode == 1) ? 0 : 30;
-  std::array<float, 3> distances;
+  std::array<float, 3> distances = {};
   // testing
   //  distances[0] = 1; // Left
   //  distances[1] = 2; // Center
   //  distances[2] = 3; // Right
 
-  Servo_2_Angle(90);
-
-  Servo_1_Angle(120 + add_angle);
-  delay(100);
-  distances[READ_LEFT] = Get_Sonar(); // Left
-
-  Servo_1_Angle(90);
-  delay(100);
+  if (!setAutonomousServoAngles(90) || ir_override_active.load())
+    return distances;
+  delay(200);
   distances[READ_CENTER] = Get_Sonar(); // Center
+  if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
+    moveIfAutonomous(0, 0, 0, 0);
+  Serial.printf("center %f ", distances[READ_CENTER]);
 
-  Servo_1_Angle(60 - add_angle);
-  delay(100);
+  if (!setAutonomousServoAngles(150 + add_angle, true))
+    return distances;
+  delay(200);
+  distances[READ_LEFT] = Get_Sonar(); // Left
+  if (distances[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
+    moveIfAutonomous(0, 0, 0, 0);
+  Serial.printf("left %f ", distances[READ_LEFT]);
+
+  if (!setAutonomousServoAngles(30 - add_angle) || ir_override_active.load())
+    return distances;
+  delay(200);
   distances[READ_RIGHT] = Get_Sonar(); // Right
+  if (distances[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
+    moveIfAutonomous(0, 0, 0, 0);
+  Serial.printf("right %f \n", distances[READ_RIGHT]);
 
-  // Servo_1_Angle(90);
-
+  setAutonomousServoAngles(90);
   return distances;
 }
+
+bool setAutonomousServoAngles(float angle, bool set_second_servo)
+{
+  if (ir_override_active.load())
+    return false;
+
+  if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+  {
+    Serial.println("Autonomous control timed out waiting for IR mutex");
+    return false;
+  }
+
+  const bool should_continue = !ir_override_active.load();
+  if (should_continue)
+  {
+    if (set_second_servo)
+      Servo_2_Angle(90);
+    Servo_1_Angle(angle);
+  }
+  xSemaphoreGive(xMutex_IR);
+  return should_continue;
+}
+
+bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
+{
+  if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+  {
+    Serial.println("Autonomous control timed out waiting for IR mutex");
+    return false;
+  }
+
+  const bool should_continue = !ir_override_active.load();
+  if (should_continue)
+    Motor_Move(m1_speed, m2_speed, m3_speed, m4_speed);
+
+  xSemaphoreGive(xMutex_IR);
+  return should_continue;
+}
+
 void handleControl(unsigned long value)
 {
-  int motor_speed = 3000, motor_flag;
+  constexpr int motor_speed = 1000;
   // Handle the commands
   Serial.printf("IR Code:  %#x\r\n", value);
+
   switch (value)
   {
-  case 0xFF02FD: // Receive the number '+'
-    motor_flag = 1;
-    Serial.printf("motor move\n");
-
-    Motor_Move(motor_speed, motor_speed, motor_speed, motor_speed); // Go forward
-    delay(200);
+  case 0xFF6897: // Receive the number '0'
+    ir_override_active.store(true);
+    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("IR stop command timed out waiting for motor mutex");
+      return;
+    }
     Motor_Move(0, 0, 0, 0);
+    ir_override_active.store(false);
+    xSemaphoreGive(xMutex_IR);
+    break;
+  case 0xFF02FD: // Receive the number '+'
+    ir_override_active.store(true);
+    Serial.printf("motor move\n");
+    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("IR move command timed out waiting for motor mutex");
+      return;
+    }
+    Motor_Move(motor_speed, motor_speed, motor_speed, motor_speed); // Go forward
+    delay(100);
+    Motor_Move(0, 0, 0, 0);
+    xSemaphoreGive(xMutex_IR);
+    break;
+  case 0xFF9867: // Receive the number '-'
+    ir_override_active.store(true);
+    Serial.printf("motor backup\n");
+    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("IR backup command timed out waiting for motor mutex");
+      return;
+    }
+    Motor_Move(-motor_speed, -motor_speed, -motor_speed, -motor_speed); // Back up
+    delay(100);
+    Motor_Move(0, 0, 0, 0);
+    xSemaphoreGive(xMutex_IR);
+    break;
+  case 0xFFE01F: // Receive the number '|<<'
+    ir_override_active.store(true);
+    Serial.printf("turn left\n");
+    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("IR turn right timed out waiting for motor mutex");
+      return;
+    }
+    Motor_Move(-motor_speed, -motor_speed, motor_speed, motor_speed); // Turn left
+    delay(800*3);
+    Motor_Move(0, 0, 0, 0);
+    xSemaphoreGive(xMutex_IR);
+    break;
+  case 0xFF906F: // Receive the number '>>|'
+    ir_override_active.store(true);
+    Serial.printf("turn right\n");
+    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("IR turn right timed out waiting for motor mutex");
+      return;
+    }
+    Motor_Move(motor_speed, motor_speed, -motor_speed, -motor_speed); // Turn right
+    delay(800*3);
+    Motor_Move(0, 0, 0, 0);
+    xSemaphoreGive(xMutex_IR);
+    break;
+  case 0xffa25d: // // Receive the number "power" reboot
+    ESP.restart();
+    break;
+
+  case 0xff42bd: // Receive the number 7
+    Servo_1_Angle(0);
+    Serial.println("setting servo 0 degress");
+    break;
+  case 0xff4ab5: // Receive the number 8
+    Servo_1_Angle(90);
+    Serial.println("setting servo 90 degress");
+    break;
+  case 0xff52ad: // Receive the number 9
+    Serial.println("setting servo 180 degress");
+    Servo_1_Angle(180);
+    break;
+  case 0xffffffff: // NEC repeat frame; keep the current manual command.
     break;
   default:
-    motor_flag = 0;
-    Motor_Move(0, 0, 0, 0); // stop
     break;
   }
 }

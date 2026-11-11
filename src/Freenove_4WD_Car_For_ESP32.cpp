@@ -411,17 +411,33 @@ void Ultrasonic_Setup(void)
 {
   pinMode(PIN_SONIC_TRIG, OUTPUT); // set trigPin to output mode
   pinMode(PIN_SONIC_ECHO, INPUT);  // set echoPin to input mode
-  int d = MAX_DISTANCE;
+  digitalWrite(PIN_SONIC_TRIG, LOW);
 }
 
 // Obtain ultrasonic distance data
 float Get_Sonar(void)
 {
-  unsigned long pingTime;
-  float distance;
-  digitalWrite(PIN_SONIC_TRIG, HIGH); // make trigPin output high level lasting for 10μs to triger HC_SR04,
+  constexpr uint32_t minimum_ping_interval_ms = 60;
+  static uint32_t last_ping_ms = 0;
+  static bool has_pinged = false;
+
+  if (has_pinged)
+  {
+    const uint32_t elapsed_ms = millis() - last_ping_ms;
+    if (elapsed_ms < minimum_ping_interval_ms)
+      delay(minimum_ping_interval_ms - elapsed_ms);
+  }
+
+  digitalWrite(PIN_SONIC_TRIG, LOW);
+  delayMicroseconds(2);
+  last_ping_ms = millis();
+  has_pinged = true;
+  digitalWrite(PIN_SONIC_TRIG, HIGH);
   delayMicroseconds(10);
   digitalWrite(PIN_SONIC_TRIG, LOW);
+
+  unsigned long pingTime;
+  float distance;
   pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait HC-SR04 returning to the high level and measure out this waitting time
   if (pingTime != 0)
     distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
