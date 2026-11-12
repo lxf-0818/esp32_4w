@@ -39,6 +39,10 @@
 #define LEDS_PIN 32   // Define the pin number for ESP32
 #define CHANNEL 0     // Define the channels that control WS2812
 
+constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
+constexpr int TURN_SIGNAL_NONE = 0;
+constexpr int TURN_SIGNAL_LEFT = -1;
+constexpr int TURN_SIGNAL_RIGHT = 1;
 constexpr int SERVO_MIN_ANGLE = 0;
 constexpr int SERVO_MAX_ANGLE = 180;
 constexpr int SERVO_STEP_DEG = 2;
@@ -52,6 +56,7 @@ SemaphoreHandle_t xMutex_IR;
 // the override indicator. std::atomic makes those reads and writes safe across
 // tasks without needing a mutex just to access the flag.
 std::atomic<bool> ir_override_active{false};
+std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
 
 uint32_t led_strip_delay = LED_STRIP_DELAY_MS;
 uint32_t ir_task_delay = LED_STRIP_DELAY_MS;
@@ -102,6 +107,12 @@ void setup()
   Serial.println("hello world");
 }
 
+/**
+ * @brief Runs the autonomous obstacle-avoidance control loop.
+ *
+ * Pauses while manual IR control is active, scans surrounding distances, and
+ * drives forward or maneuvers around obstacles based on the sonar readings.
+ */
 void loop()
 {
   if (ir_override_active.load())
@@ -110,16 +121,15 @@ void loop()
     return;
   }
 
-  const auto distance = get_distance(1); // Get multiple Angle distance data
-  // const auto distance = Servo_Sweep();
-  //  Serial.printf("left %f center %f right %f \n", distance[0], distance[1], distance[2]);
-  if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
+//  const auto distance = get_distance(1);                    // Get multiple Angle distance data
+ const auto distance = Servo_Sweep();
+  if (distance[READ_CENTER] > OBSTACLE_DISTANCE)           // There is no obstacle within 40cm of the front of the car
   {
-    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
+    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)      // There is an obstacle on the right
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, TURN_SPEED, TURN_SPEED);
     else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
       moveIfAutonomous(TURN_SPEED, TURN_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
-    else // There are no obstacles around
+    else                                                  // There are no obstacles around
       moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
     delay(10);
   }
@@ -131,8 +141,10 @@ void loop()
     if (ir_override_active.load())
       return;
 
-    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)                          // The car got too close to the obstacle
+    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW){
+      Buzzer_Alert(1, 1);
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
+    }                                                                           // The car got too close to the obstacle
     else if (distance[READ_LEFT] < distance[READ_RIGHT])                        // There is also an obstacle on the left
       moveIfAutonomous(TURN_SPEED, TURN_SPEED, -TURN_SPEED, -TURN_SPEED);
     else // There is also an obstacle on the right
@@ -148,16 +160,28 @@ void taskLedStrip(void *pvParameters)
   strip.setBrightness(10); // Set the brightness of WS2812
   uint8_t j = 0;
   bool was_override_active = false;
+  bool was_turn_signal_active = false;
 
   for (;;)
   {
     const bool override_active = ir_override_active.load();
-    if (override_active)
+    const int turn_direction = turn_signal_direction.load();
+    if (turn_direction != TURN_SIGNAL_NONE)
+    {
+      const bool blink_on = (millis() / TURN_SIGNAL_BLINK_MS) % 2 == 0;
+      for (int i = 0; i < LEDS_COUNT; i++)
+      {
+        const bool in_range = i >= 0 && i < 3;
+        strip.setLedColorData(i, in_range && blink_on ? 0xFF8000 : 0);
+      }
+      strip.show();
+    }
+    else if (override_active)
     {
       for (int i = 0; i < LEDS_COUNT; i++)
         strip.setLedColorData(i, 0xFF0000);
 
-      if (!was_override_active)
+      if (!was_override_active || was_turn_signal_active)
         strip.show();
     }
     else
@@ -170,6 +194,7 @@ void taskLedStrip(void *pvParameters)
     }
 
     was_override_active = override_active;
+    was_turn_signal_active = turn_direction != TURN_SIGNAL_NONE;
     vTaskDelay(xDelay);
   }
 }
@@ -316,9 +341,11 @@ void handleControl(unsigned long value)
       Serial.println("IR turn right timed out waiting for motor mutex");
       return;
     }
+    turn_signal_direction.store(TURN_SIGNAL_LEFT);
     Motor_Move(-motor_speed, -motor_speed, motor_speed, motor_speed); // Turn left
-    delay(800*3);
+    delay(800);
     Motor_Move(0, 0, 0, 0);
+    turn_signal_direction.store(TURN_SIGNAL_NONE);
     xSemaphoreGive(xMutex_IR);
     break;
   case 0xFF906F: // Receive the number '>>|'
@@ -329,9 +356,11 @@ void handleControl(unsigned long value)
       Serial.println("IR turn right timed out waiting for motor mutex");
       return;
     }
+    turn_signal_direction.store(TURN_SIGNAL_RIGHT);
     Motor_Move(motor_speed, motor_speed, -motor_speed, -motor_speed); // Turn right
-    delay(800*3);
+    delay(800);
     Motor_Move(0, 0, 0, 0);
+    turn_signal_direction.store(TURN_SIGNAL_NONE);
     xSemaphoreGive(xMutex_IR);
     break;
   case 0xffa25d: // // Receive the number "power" reboot
