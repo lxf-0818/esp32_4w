@@ -48,7 +48,7 @@ constexpr int SERVO_MAX_ANGLE = 180;
 constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
-constexpr int TURN_SPEED = 800;
+constexpr int TURN_SPEED = 1000;
 SemaphoreHandle_t xMutex_IR;
 
 // declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
@@ -137,11 +137,11 @@ void loop()
   {
     if (!moveIfAutonomous(0, 0, 0, 0))
       return;
-    auto distance = get_distance(2);
+    auto distance = Servo_Sweep();
     if (ir_override_active.load())
       return;
 
-    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW){
+    if (distance[READ_CENTER] < OBSTACLE_DISTANCE){
       Buzzer_Alert(1, 1);
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
     }                                                                           // The car got too close to the obstacle

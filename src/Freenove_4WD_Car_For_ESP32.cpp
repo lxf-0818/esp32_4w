@@ -109,9 +109,9 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
 // The returned array uses READ_LEFT, READ_CENTER, and READ_RIGHT indexes.
 // If no valid reading is found for left or right, the corresponding entry in the returned array
 // will remain at the default value (SONAR_TIMEOUT_DISTANCE), indicating no valid measurement was obtained.
-constexpr float SONAR_TIMEOUT_DISTANCE = 300.0f;
 std::array<float, 3> Servo_Sweep()
 {
+  constexpr float SONAR_TIMEOUT_DISTANCE = 300.0f;
   std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
 
   int angle_start = 10;
@@ -129,14 +129,11 @@ std::array<float, 3> Servo_Sweep()
       break;
     }
   }
-  //return distances;
-
 
   Servo_1_Angle(90);
   delay(100);
   distances[READ_CENTER] = Get_Sonar(); // Center
-
-
+  Serial.printf("center distance fixed: %.2f cm\n", distances[READ_CENTER]);
 
   angle_start = 100;
   angle_end = 170;
@@ -156,6 +153,12 @@ std::array<float, 3> Servo_Sweep()
 
   Servo_1_Angle(90);
   delay(100);
+  //  #define TEST
+#ifdef TEST_BACKUP
+  distances[READ_LEFT] = 25;
+  distances[READ_RIGHT] = 15;
+  distances[READ_CENTER] = 20;
+#endif
   return distances;
 }
 

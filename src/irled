@@ -26,3 +26,15 @@ Add GPS Library – Install TinyGPS++ library in PlatformIO
 Parse Coordinates – Read NMEA sentences from GPS module
 4.
 Autonomous Navigation – Use servo motors to steer toward target waypoints with distance calculations
+
+
+Hardware
+Mount sensors facing front-left, straight ahead, and front-right.
+Each sensor needs its own TRIG and ECHO signal connections; choose ESP32 pins only after checking the board’s pin availability and restrictions.
+Share ground. If using HC-SR04 modules, protect ESP32 inputs from their 5 V ECHO signals with a suitable voltage divider or level shifter.
+The steering servo would no longer be needed for scanning.
+Software behavior to implement later
+Replace the servo sweep with a function that reads the three fixed sensors and returns left, center, and right distances.
+Trigger sensors one at a time, with sufficient spacing between pings to reduce cross-talk. The current Get_Sonar() enforces a 60 ms minimum ping interval.
+Update both the active Servo_Sweep() call and the obstacle-response scan in loop() so neither depends on servo aiming.
+Treat a timeout as no valid reading, not as proof the path is clear. Stop or use a conservative fallback if the center sensor reading is invalid; turn toward the side with more measured clearance only when those side readings are valid.
