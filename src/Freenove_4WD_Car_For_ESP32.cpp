@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include "Freenove_4WD_Car_For_ESP32.h"
+#include "backup_test_distances.h"
 
 /////////////////////PCA9685 drive area///////////////////////////////////
 #define PCA9685_SDA 13 // Define SDA pins
@@ -114,7 +115,12 @@ std::array<float, 3> Servo_Sweep()
   constexpr float SONAR_TIMEOUT_DISTANCE = 300.0f;
   std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
 
-  int angle_start = 10;
+  Servo_1_Angle(90);
+  delay(100);
+  distances[READ_CENTER] = Get_Sonar(); // Center
+  Serial.printf("center distance fixed: %.2f cm ", distances[READ_CENTER]);
+
+  int angle_start = 10; 
   int angle_end = 80;
 
   for (int i = angle_start; i <= angle_end; i += 5)
@@ -125,16 +131,10 @@ std::array<float, 3> Servo_Sweep()
     if (reading >= 0 && reading != 300)
     {
       distances[READ_LEFT] = reading;
-      Serial.printf("left Angle: %d, distance: %.2f cm\n", i, reading);
+      Serial.printf("left Angle: %d, distance: %.2f cm ", i, reading);
       break;
     }
   }
-
-  Servo_1_Angle(90);
-  delay(100);
-  distances[READ_CENTER] = Get_Sonar(); // Center
-  Serial.printf("center distance fixed: %.2f cm\n", distances[READ_CENTER]);
-
   angle_start = 100;
   angle_end = 170;
 
@@ -146,18 +146,16 @@ std::array<float, 3> Servo_Sweep()
     if (reading >= 0 && reading != 300)
     {
       distances[READ_RIGHT] = reading;
-      Serial.printf("right Angle: %d, distance: %.2f cm\n", i, reading);
+      Serial.printf("right Angle: %d, distance: %.2f cm \n", i, reading);
       break;
     }
   }
 
   Servo_1_Angle(90);
   delay(100);
-  //  #define TEST
+// #define TEST_BACKUP
 #ifdef TEST_BACKUP
-  distances[READ_LEFT] = 25;
-  distances[READ_RIGHT] = 15;
-  distances[READ_CENTER] = 20;
+  distances = GetBackupDistanceValues();
 #endif
   return distances;
 }

@@ -31,6 +31,7 @@
 #include <Freenove_WS2812_Lib_for_ESP32.h>
 #include <Freenove_4WD_Car_For_ESP32.h>
 #include <Freenove_IR_Lib_for_ESP32.h>
+#include "backup_test_distances.h"
 #define RECV_PIN 0 // Infrared receiving pin
 
 #define LED_STRIP_DELAY_MS 5
@@ -48,7 +49,7 @@ constexpr int SERVO_MAX_ANGLE = 180;
 constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
-constexpr int TURN_SPEED = 1000;
+constexpr int TURN_SPEED = 800;
 SemaphoreHandle_t xMutex_IR;
 
 // declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
@@ -145,10 +146,18 @@ void loop()
       Buzzer_Alert(1, 1);
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
     }                                                                           // The car got too close to the obstacle
-    else if (distance[READ_LEFT] < distance[READ_RIGHT])                        // There is also an obstacle on the left
+    else if (distance[READ_LEFT] < distance[READ_RIGHT])  
+    {                     // There is also an obstacle on the left
       moveIfAutonomous(TURN_SPEED, TURN_SPEED, -TURN_SPEED, -TURN_SPEED);
+      Buzzer_Alert(2, 2);
+    }
+
     else // There is also an obstacle on the right
+    {
       moveIfAutonomous(-TURN_SPEED, -TURN_SPEED, TURN_SPEED, TURN_SPEED);
+      Buzzer_Alert(3, 3);
+
+    }
     delay(10);
   }
 }
