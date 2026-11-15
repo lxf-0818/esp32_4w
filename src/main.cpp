@@ -50,6 +50,9 @@ constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
 constexpr int TURN_SPEED = 800;
+constexpr uint32_t TURN_90_MS = 200;
+constexpr int MOTOR_SPEED = 1000;
+
 SemaphoreHandle_t xMutex_IR;
 
 // declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
@@ -122,15 +125,23 @@ void loop()
     return;
   }
 
-//  const auto distance = get_distance(1);                    // Get multiple Angle distance data
- const auto distance = Servo_Sweep();
-  if (distance[READ_CENTER] > OBSTACLE_DISTANCE)           // There is no obstacle within 40cm of the front of the car
+  //  const auto distance = get_distance(1);                    // Get multiple Angle distance data
+  const auto distance = Servo_Sweep();
+  if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
-    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)      // There is an obstacle on the right
+    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
+    {
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, TURN_SPEED, TURN_SPEED);
+      //  delay(TURN_90_MS);
+      moveIfAutonomous(0, 0, 0, 0);
+    }
     else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
+    {
       moveIfAutonomous(TURN_SPEED, TURN_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
-    else                                                  // There are no obstacles around
+      //    delay(TURN_90_MS);
+      moveIfAutonomous(0, 0, 0, 0);
+    }
+    else // There are no obstacles around
       moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
     delay(10);
   }
@@ -142,21 +153,25 @@ void loop()
     if (ir_override_active.load())
       return;
 
-    if (distance[READ_CENTER] < OBSTACLE_DISTANCE){
+    if (distance[READ_CENTER] < OBSTACLE_DISTANCE)
+    {
       Buzzer_Alert(1, 1);
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
-    }                                                                           // The car got too close to the obstacle
-    else if (distance[READ_LEFT] < distance[READ_RIGHT])  
-    {                     // There is also an obstacle on the left
-      moveIfAutonomous(TURN_SPEED, TURN_SPEED, -TURN_SPEED, -TURN_SPEED);
-      Buzzer_Alert(2, 2);
+    } // The car got too close to the obstacle
+    else if (distance[READ_LEFT] < distance[READ_RIGHT])
+    { // There is also an obstacle on the left
+      moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
+      delay(800);
+      moveIfAutonomous(0, 0, 0, 0);
+    // Buzzer_Alert(2, 2);
     }
 
     else // There is also an obstacle on the right
     {
-      moveIfAutonomous(-TURN_SPEED, -TURN_SPEED, TURN_SPEED, TURN_SPEED);
-      Buzzer_Alert(3, 3);
-
+      moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED); // Turn right
+      delay(800);
+      moveIfAutonomous(0, 0, 0, 0);
+    //  Buzzer_Alert(3, 3);
     }
     delay(10);
   }
@@ -299,7 +314,7 @@ bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 
 void handleControl(unsigned long value)
 {
-  constexpr int motor_speed = 1000;
+  constexpr int MOTOR_SPEED = 1000;
   // Handle the commands
   Serial.printf("IR Code:  %#x\r\n", value);
 
@@ -324,7 +339,7 @@ void handleControl(unsigned long value)
       Serial.println("IR move command timed out waiting for motor mutex");
       return;
     }
-    Motor_Move(motor_speed, motor_speed, motor_speed, motor_speed); // Go forward
+    Motor_Move(MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED); // Go forward
     delay(100);
     Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
@@ -337,7 +352,7 @@ void handleControl(unsigned long value)
       Serial.println("IR backup command timed out waiting for motor mutex");
       return;
     }
-    Motor_Move(-motor_speed, -motor_speed, -motor_speed, -motor_speed); // Back up
+    Motor_Move(-MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED); // Back up
     delay(100);
     Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
@@ -351,7 +366,7 @@ void handleControl(unsigned long value)
       return;
     }
     turn_signal_direction.store(TURN_SIGNAL_LEFT);
-    Motor_Move(-motor_speed, -motor_speed, motor_speed, motor_speed); // Turn left
+    Motor_Move(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED); // Turn left
     delay(800);
     Motor_Move(0, 0, 0, 0);
     turn_signal_direction.store(TURN_SIGNAL_NONE);
@@ -366,7 +381,7 @@ void handleControl(unsigned long value)
       return;
     }
     turn_signal_direction.store(TURN_SIGNAL_RIGHT);
-    Motor_Move(motor_speed, motor_speed, -motor_speed, -motor_speed); // Turn right
+    Motor_Move(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED); // Turn right
     delay(800);
     Motor_Move(0, 0, 0, 0);
     turn_signal_direction.store(TURN_SIGNAL_NONE);
