@@ -160,55 +160,6 @@ std::array<float, 3> Servo_Sweep()
   return distances;
 }
 
-// std::array<float, 3> Servo_Sweep(int angle_start, int angle_end)
-// {
-
-//   // This line clamps angle_start to the valid range from 0 to 180 degrees.
-//   // If the value is below 0, it becomes 0;
-//   // if it is above 180, it becomes 180; otherwise, it stays unchanged.
-//   // In the servo sweep, this prevents the requested starting angle from exceeding the servo’s allowed range.
-//   angle_start = constrain(angle_start, 0, 180);
-//   angle_end = constrain(angle_end, 0, 180);
-
-//   Servo_1_Angle(90);
-//   delay(100);
-//   std::array<float, 3> distances;
-//   distances[READ_CENTER] = Get_Sonar(); // Center
-//   angle_start = 90;
-//   angle_end = 10;
-
-//   if (angle_start > angle_end)
-//   {
-//     for (int i = angle_start; i >= angle_end; i -= 5)
-//     {
-//       Servo_1_Angle(i);
-//       delay(10);
-//       const float reading = Get_Sonar();
-//       if (reading >= 0 && reading != 300)
-//       {
-//         distances[READ_LEFT] = reading;
-//         Serial.printf("Angle: %d, distance: %.2f cm\n", i, reading);
-//         break;
-//       }
-//     }
-//   }
-//   if (angle_start < angle_end)
-//   {
-//     for (int i = angle_start; i <= angle_end; i += 5)
-//     {
-//       Servo_1_Angle(i);
-//       delay(10);
-//       const float reading = Get_Sonar();
-//       if (reading >= 0 && reading != 300)
-//       {
-//         distances[READ_RIGHT] = reading;
-//         Serial.printf("Angle: %d, distance: %.2f cm\n", i, reading);
-//         break;
-//       }
-//     }
-//   }
-//   return distances;
-// }
 
 // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
 // const uint32_t now = millis();
