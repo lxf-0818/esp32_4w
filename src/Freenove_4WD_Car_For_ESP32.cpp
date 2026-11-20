@@ -116,9 +116,21 @@ std::array<float, 3> Servo_Sweep()
   std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
 
   Servo_1_Angle(90);
-  delay(100);
+  delay(350);
   distances[READ_CENTER] = Get_Sonar(); // Center
-  Serial.printf("center distance fixed: %.2f cm ", distances[READ_CENTER]);
+  Serial.printf("center: %.2f cm ", distances[READ_CENTER]);
+
+  Servo_1_Angle(0);
+  delay(350);
+  distances[READ_LEFT] = Get_Sonar(); // Center
+  Serial.printf("left: %.2f cm ", distances[READ_LEFT]);
+
+  Servo_1_Angle(180);
+  delay(350);
+  distances[READ_RIGHT] = Get_Sonar(); // Center
+  Serial.printf("right: %.2f cm ", distances[READ_RIGHT]);
+
+  return distances;
 
   int angle_start = 10; 
   int angle_end = 80;

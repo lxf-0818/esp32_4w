@@ -23,7 +23,7 @@
  * @date 2026-10-10
  * @version 1.0.0
  */
-const char *getRowCnt = "http://192.168.1.9/rows.php";
+const char *getRowCnt = "http://192.168.1.9/rows.php"; // testing php
 
 #include <Arduino.h>
 #include <array>
@@ -53,7 +53,8 @@ constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
 constexpr int TURN_SPEED = 800;
-constexpr uint32_t TURN_90_MS = 200;
+// constexpr uint32_t TURN_90_MS = 200;
+constexpr uint32_t TURN_90_MS = 100;
 constexpr int MOTOR_SPEED = 1000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
 
@@ -96,7 +97,7 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 bool setAutonomousServoAngles(float angle, bool set_second_servo = false);
 bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 void turn(int direction);
-String performHttpGet();
+bool postDistanceReadings(const std::array<float, 3> &distances);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -153,10 +154,9 @@ void setup()
   {
     requestBuzzerAlert(4, 3);
     delay(1000); // delay setup() to give the user time to overide to the IR mode
-    WiFi_Setup_STA();
-    performHttpGet();
   }
 
+  WiFi_Setup_STA();
   Serial.println("hello world");
 }
 
@@ -173,7 +173,12 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
+  //  const auto distance = get_distance(1);
   const auto distance = Servo_Sweep();
+#define POST_DST
+#ifdef POST_DST
+  postDistanceReadings(distance);
+#endif
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
@@ -201,6 +206,10 @@ void loop()
     if (!moveIfAutonomous(0, 0, 0, 0))
       return;
     auto distance = Servo_Sweep();
+#ifdef POST_DST
+    postDistanceReadings(distance);
+#endif
+    // auto distance = get_distance(2);
     if (ir_override_active.load())
       return;
 
@@ -527,17 +536,16 @@ void handleControl(unsigned long value)
   case 0xffa25d: // // Receive the number "power" reboot
     ESP.restart();
     break;
-
   case 0xff42bd: // Receive the number 7
     Servo_1_Angle(0);
-    Serial.println("setting servo 0 degress");
+    Serial.println("setting servo 0 degress pointing right");
     break;
   case 0xff4ab5: // Receive the number 8
     Servo_1_Angle(90);
-    Serial.println("setting servo 90 degress");
+    Serial.println("setting servo 90 degress pointing ahead");
     break;
   case 0xff52ad: // Receive the number 9
-    Serial.println("setting servo 180 degress");
+    Serial.println("setting servo 180 degress pointing left");
     Servo_1_Angle(180);
     break;
   case 0xffffffff: // NEC repeat frame; keep the current manual command.
@@ -602,20 +610,37 @@ void WiFi_Setup_STA(void)
       ;
   }
 }
-String performHttpGet()
+bool postDistanceReadings(const std::array<float, 3> &distances)
 {
-  String payload = "";
-  const char *url = "http://192.168.1.9/rows.php";
-
-  http.begin(url);
-  int httpResponseCode = http.GET();
-  if (httpResponseCode != HTTP_CODE_OK)
+  if (WiFi.status() != WL_CONNECTED)
   {
-    Serial.printf("HTTP GET failed  with code: %d\n", httpResponseCode);
+    Serial.println("Distance POST skipped: WiFi is disconnected");
+    return false;
   }
-  else
-    payload = http.getString();
-  Serial.printf("url: %s Payload: %s\n", url, payload.c_str());
+
+  const char *url = "http://192.168.1.9/distance.php";
+  String payload = "{\"left\":" + String(distances[READ_LEFT], 2) +
+                   ",\"center\":" + String(distances[READ_CENTER], 2) +
+                   ",\"right\":" + String(distances[READ_RIGHT], 2) + "}";
+
+  if (!http.begin(url))
+  {
+    Serial.println("Distance POST failed to initialize HTTP client");
+    return false;
+  }
+
+  http.addHeader("Content-Type", "application/json");
+  const int httpResponseCode = http.POST(payload);
+  if (httpResponseCode < 200 || httpResponseCode >= 300)
+  {
+    Serial.printf("Distance POST failed with HTTP code: %d\n", httpResponseCode);
+    if (httpResponseCode > 0)
+      Serial.println(http.getString());
+    http.end();
+    return false;
+  }
+
+  Serial.printf("Distance POST succeeded: %s\n", http.getString().c_str());
   http.end();
-  return payload;
+  return true;
 }

@@ -38,3 +38,15 @@ Replace the servo sweep with a function that reads the three fixed sensors and r
 Trigger sensors one at a time, with sufficient spacing between pings to reduce cross-talk. The current Get_Sonar() enforces a 60 ms minimum ping interval.
 Update both the active Servo_Sweep() call and the obstacle-response scan in loop() so neither depends on servo aiming.
 Treat a timeout as no valid reading, not as proof the path is clear. Stop or use a conservative fallback if the center sensor reading is invalid; turn toward the side with more measured clearance only when those side readings are valid.
+
+
+where does #sym:pca9685 talk to haerware  // (420)
+
+9:59 PM
+
+`pca9685` talks to the PCA9685 chip over **I²C**. The object is created at `line 26`. In `PCA9685_Setup()`, the code starts I²C with **SDA = GPIO 13** and **SCL = GPIO 14**, then initializes the PCA9685 at address **0x5F**.
+
+Calls such as `pca9685.setToFrequency(...)` and `pca9685.setChannelPulseWidth(...)` send commands to the chip through that I²C connection. The PCA9685 then drives the servos and motor-control outputs; the ESP32 doesn’t drive those outputs directly.
+
+gpio
+![alt text](image.png)

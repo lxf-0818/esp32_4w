@@ -68,10 +68,28 @@ defined in [`src/Freenove_4WD_Car_For_ESP32.h`](src/Freenove_4WD_Car_For_ESP32.h
 The motor drive and turn speeds are configured by `DRIVE_SPEED` and
 `TURN_SPEED` in [`src/main.cpp`](src/main.cpp).
 
+## Sending distances to MySQL
+
+The firmware POSTs each completed scan to `http://192.168.1.9/distance.php` as
+JSON with `left`, `center`, and `right` values in centimeters. Deploy
+[`distance.php`](distance.php) to the web server at that URL and create the
+database/table by running [`database.sql`](database.sql) with MySQL.
+
+Run the SQL as a MySQL administrator. Before running it, replace
+`REPLACE_WITH_A_LONG_RANDOM_PASSWORD` in `database.sql` with a strong password.
+Configure the PHP server environment with `DB_NAME=esp32_car`,
+`DB_USER=esp32_writer`, and `DB_PASSWORD` set to the same password. `DB_HOST`
+defaults to `127.0.0.1`; change the account host in the SQL if PHP connects from
+a different machine. The account is granted only `INSERT` access to the
+`distance_readings` table. Keep the endpoint accessible only from the trusted
+local network.
+
 ## Project layout
 
 - `src/main.cpp` — application setup, obstacle-avoidance loop, distance
   measurements, and LED task.
+- `distance.php` and `database.sql` — HTTP endpoint and MySQL table definition
+  for recorded distance scans.
 - `src/Freenove_4WD_Car_For_ESP32.cpp` — PCA9685, motor, servo, buzzer, and
   ultrasonic driver functions.
 - `src/Freenove_4WD_Car_For_ESP32.h` — driver declarations and shared
