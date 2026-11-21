@@ -34,14 +34,18 @@ const char *getRowCnt = "http://192.168.1.9/rows.php"; // testing php
 #include "backup_test_distances.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <PCF8574.h>
 
 #define RECV_PIN 0 // Infrared receiving pin
 
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
-#define LEDS_COUNT 12 // Define the count of WS2812
-#define LEDS_PIN 32   // Define the pin number for ESP32
-#define CHANNEL 0     // Define the channels that control WS2812
+#define LEDS_COUNT 12        // Define the count of WS2812
+#define LEDS_PIN 32          // Define the pin number for ESP32
+#define CHANNEL 0            // Define the channels that control WS2812
+#define PCF8574_ADDRESS 0x20 // Tracking module IIC address
+#define PCF8574_SDA 13       // Define the SDA pin number
+#define PCF8574_SCL 14       // Define the SCL pin number
 
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
 constexpr int TURN_SIGNAL_NONE = 0;
@@ -68,6 +72,7 @@ QueueHandle_t buzzer_alert_queue = nullptr;
 std::atomic<bool> ir_override_active{false};
 std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
 
+void Track_Setup();
 uint32_t led_strip_delay = LED_STRIP_DELAY_MS;
 uint32_t ir_task_delay = LED_STRIP_DELAY_MS;
 int current_servo_angle = SERVO_MIN_ANGLE;
@@ -136,6 +141,7 @@ void setup()
   // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
   Ultrasonic_Setup();
   PCA9685_Setup(); // PCA9685 chip initializes
+  Track_Setup();   // Trace module initialization
 
   Buzzer_Setup(); // Buzzer initialization function
   buzzer_alert_queue = xQueueCreate(BUZZER_ALERT_QUEUE_LENGTH, sizeof(BuzzerAlertRequest));
@@ -463,20 +469,24 @@ bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
  */
 void handleControl(unsigned long value)
 {
+
   constexpr int MOTOR_SPEED = 1000;
   // Handle the commands
   Serial.printf("IR Code:  %#x\r\n", value);
 
   switch (value)
   {
-  case 0xFF6897: // Receive the number '0'
-    // Turn the wheel to Autonomous mode
+  case 0xffa857: // Receive the number '>'
+    // Turn the wheel over to Autonomous mode
     ir_override_active.store(true);
+    Serial.printf("Turn the wheel over to Autonomous mode\n");
+
     if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
       Serial.println("IR stop command timed out waiting for IR mutex");
       return;
     }
+
     Motor_Move(0, 0, 0, 0);
     ir_override_active.store(false);
     xSemaphoreGive(xMutex_IR);
@@ -484,6 +494,7 @@ void handleControl(unsigned long value)
   case 0xFF02FD: // Receive the number '+'
     ir_override_active.store(true);
     Serial.printf("motor move\n");
+
     if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
       Serial.println("IR move command timed out waiting for IR mutex");
@@ -497,6 +508,7 @@ void handleControl(unsigned long value)
   case 0xFF9867: // Receive the number '-'
     ir_override_active.store(true);
     Serial.printf("motor backup\n");
+
     if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
       Serial.println("IR backup command timed out waiting for IR mutex");
@@ -510,6 +522,7 @@ void handleControl(unsigned long value)
   case 0xFFE01F: // Receive the number '|<<'
     ir_override_active.store(true);
     Serial.printf("turn left\n");
+
     if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
       Serial.println("IR turn left timed out waiting for IR mutex");
@@ -536,15 +549,23 @@ void handleControl(unsigned long value)
   case 0xffa25d: // // Receive the number "power" reboot
     ESP.restart();
     break;
+  case 0xff10ef: // Receive the number 4
+    ir_override_active.store(true);
+    Servo_2_Angle(90);
+    Serial.println("setting servo 1 degress pointing right");
+    break;
   case 0xff42bd: // Receive the number 7
+    ir_override_active.store(true);
     Servo_1_Angle(0);
     Serial.println("setting servo 0 degress pointing right");
     break;
   case 0xff4ab5: // Receive the number 8
+    ir_override_active.store(true);
     Servo_1_Angle(90);
     Serial.println("setting servo 90 degress pointing ahead");
     break;
   case 0xff52ad: // Receive the number 9
+    ir_override_active.store(true);
     Serial.println("setting servo 180 degress pointing left");
     Servo_1_Angle(180);
     break;
@@ -575,7 +596,7 @@ void turn(int direction)
     motor4 *= -1;
   }
   Motor_Move(motor1, motor2, motor3, motor4);
-  delay(800);
+  delay(200);
   Motor_Move(0, 0, 0, 0);
 }
 void WiFi_Setup_STA(void)

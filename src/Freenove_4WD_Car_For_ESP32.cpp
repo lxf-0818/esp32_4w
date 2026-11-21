@@ -1,6 +1,31 @@
 #include <Arduino.h>
 #include "Freenove_4WD_Car_For_ESP32.h"
 #include "backup_test_distances.h"
+#include <PCF8574.h>
+
+////////////////////PCF8574 drive area//////////////////////////////
+#define PCF8574_ADDRESS 0x20 // Tracking module IIC address
+#define PCF8574_SDA 13       // Define the SDA pin number
+#define PCF8574_SCL 14       // Define the SCL pin number
+
+unsigned char sensorValue[4] = {0};
+PCF8574 TRACK_SENSOR(PCF8574_ADDRESS);
+
+// Trace module initialization
+void Track_Setup(void)
+{
+  Wire.begin(PCF8574_SDA, PCF8574_SCL);
+  TRACK_SENSOR.begin();
+}
+
+// Tracking module reading
+void Track_Read(void)
+{
+  sensorValue[3] = (TRACK_SENSOR.read8() & 0x07); // composite value
+  sensorValue[0] = (sensorValue[3] & 0x01) >> 0;  // On the left - 1
+  sensorValue[1] = (sensorValue[3] & 0x02) >> 1;  // In the middle - 2
+  sensorValue[2] = (sensorValue[3] & 0x04) >> 2;  // On the right - 4
+}
 
 /////////////////////PCA9685 drive area///////////////////////////////////
 #define PCA9685_SDA 13 // Define SDA pins
@@ -116,23 +141,30 @@ std::array<float, 3> Servo_Sweep()
   std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
 
   Servo_1_Angle(90);
-  delay(350);
+  delay(100);
   distances[READ_CENTER] = Get_Sonar(); // Center
+  if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
+  {
+    Motor_Move(0, 0, 0, 0);
+    Serial.printf("sweep stop: %.2f cm ", distances[READ_CENTER]);
+  }
   Serial.printf("center: %.2f cm ", distances[READ_CENTER]);
 
-  Servo_1_Angle(0);
-  delay(350);
-  distances[READ_LEFT] = Get_Sonar(); // Center
-  Serial.printf("left: %.2f cm ", distances[READ_LEFT]);
+   return distances;
 
-  Servo_1_Angle(180);
-  delay(350);
-  distances[READ_RIGHT] = Get_Sonar(); // Center
-  Serial.printf("right: %.2f cm ", distances[READ_RIGHT]);
+  // Servo_1_Angle(0);
+  // delay(350);
+  // distances[READ_LEFT] = Get_Sonar(); // Center
+  // Serial.printf("left: %.2f cm ", distances[READ_LEFT]);
 
-  return distances;
+  // Servo_1_Angle(180);
+  // delay(350);
+  // distances[READ_RIGHT] = Get_Sonar(); // Center
+  // Serial.printf("right: %.2f cm ", distances[READ_RIGHT]);
 
-  int angle_start = 10; 
+  // return distances;
+
+  int angle_start = 50;
   int angle_end = 80;
 
   for (int i = angle_start; i <= angle_end; i += 5)
@@ -171,7 +203,6 @@ std::array<float, 3> Servo_Sweep()
 #endif
   return distances;
 }
-
 
 // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
 // const uint32_t now = millis();
@@ -385,7 +416,7 @@ void Ultrasonic_Setup(void)
 float Get_Sonar(void)
 {
   constexpr uint32_t minimum_ping_interval_ms = 60;
-  constexpr uint8_t maximum_ping_attempts = 3;
+  constexpr uint8_t maximum_ping_attempts = 5;
   static uint32_t last_ping_ms = 0;
   static bool has_pinged = false;
 
