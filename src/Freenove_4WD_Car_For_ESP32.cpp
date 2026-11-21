@@ -9,6 +9,7 @@
 #define PCF8574_SCL 14       // Define the SCL pin number
 
 unsigned char sensorValue[4] = {0};
+bool turnBreakLights = false;
 PCF8574 TRACK_SENSOR(PCF8574_ADDRESS);
 
 // Trace module initialization
@@ -141,7 +142,7 @@ std::array<float, 3> Servo_Sweep()
   std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
 
   Servo_1_Angle(90);
-  delay(100);
+  delay(300);
   distances[READ_CENTER] = Get_Sonar(); // Center
   if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
   {
@@ -150,24 +151,11 @@ std::array<float, 3> Servo_Sweep()
   }
   Serial.printf("center: %.2f cm ", distances[READ_CENTER]);
 
-   return distances;
 
-  // Servo_1_Angle(0);
-  // delay(350);
-  // distances[READ_LEFT] = Get_Sonar(); // Center
-  // Serial.printf("left: %.2f cm ", distances[READ_LEFT]);
+  int angle_start = 60;
+  int angle_end = 40;
 
-  // Servo_1_Angle(180);
-  // delay(350);
-  // distances[READ_RIGHT] = Get_Sonar(); // Center
-  // Serial.printf("right: %.2f cm ", distances[READ_RIGHT]);
-
-  // return distances;
-
-  int angle_start = 50;
-  int angle_end = 80;
-
-  for (int i = angle_start; i <= angle_end; i += 5)
+  for (int i = angle_start; i >=  angle_end; i -= 5)
   {
     Servo_1_Angle(i);
     delay(100);
@@ -180,7 +168,7 @@ std::array<float, 3> Servo_Sweep()
     }
   }
   angle_start = 100;
-  angle_end = 170;
+  angle_end = 150;
 
   for (int i = angle_start; i <= angle_end; i += 5)
   {
@@ -240,7 +228,10 @@ std::array<float, 3> Servo_Sweep()
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 {
+  
   m1_speed = MOTOR_1_DIRECTION * constrain(m1_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
+  if (m1_speed ==0)
+    turnBreakLights = true;
   m2_speed = MOTOR_2_DIRECTION * constrain(m2_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m3_speed = MOTOR_3_DIRECTION * constrain(m3_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m4_speed = MOTOR_4_DIRECTION * constrain(m4_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);

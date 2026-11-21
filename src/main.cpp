@@ -103,10 +103,13 @@ bool setAutonomousServoAngles(float angle, bool set_second_servo = false);
 bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 void turn(int direction);
 bool postDistanceReadings(const std::array<float, 3> &distances);
+String performHttpGet(const char *url);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
 void WiFi_Setup_STA(void);
+const char *url = "http://192.168.1.9/truncate_distance.php";
+
 
 /**
  * @brief Initializes peripherals and starts the application tasks.
@@ -119,7 +122,8 @@ HTTPClient http;
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
-
+  // String payload = performHttpGet(url);
+  // Serial.println("WARNING TRUNCATE DB");
   xMutex_IR = xSemaphoreCreateMutex();
   if (xMutex_IR == NULL)
   {
@@ -664,4 +668,28 @@ bool postDistanceReadings(const std::array<float, 3> &distances)
   Serial.printf("Distance POST succeeded: %s\n", http.getString().c_str());
   http.end();
   return true;
+}
+
+String performHttpGet(const char *url)
+{
+  String payload = "";
+
+  http.begin(url);
+  int httpResponseCode = http.GET();
+  if (httpResponseCode != HTTP_CODE_OK)
+  {
+    Serial.printf("HTTP GET failed %s with code: %d\n", url, httpResponseCode);
+    if (httpResponseCode < 0)
+    {
+     
+      ESP.restart();
+    }
+  }
+  else
+    payload = http.getString();
+#ifdef DEBUG_PHP
+  Serial.printf("url: %s Payload: %s\n", url, response.c_str());
+#endif
+  http.end();
+  return payload;
 }
