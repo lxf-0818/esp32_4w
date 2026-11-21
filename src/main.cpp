@@ -71,6 +71,7 @@ QueueHandle_t buzzer_alert_queue = nullptr;
 // tasks without needing a mutex just to access the flag.
 std::atomic<bool> ir_override_active{false};
 std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
+extern std::atomic<bool> turnBreakLights;
 
 void Track_Setup();
 uint32_t led_strip_delay = LED_STRIP_DELAY_MS;
@@ -109,7 +110,6 @@ std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
 void WiFi_Setup_STA(void);
 const char *url = "http://192.168.1.9/truncate_distance.php";
-
 
 /**
  * @brief Initializes peripherals and starts the application tasks.
@@ -213,13 +213,12 @@ void loop()
   }
   else // There is an obstacle ahead
   {
-    if (!moveIfAutonomous(0, 0, 0, 0))
+    if (!moveIfAutonomous(0, 0, 0, 0)) //STOP to judge distance
       return;
     auto distance = Servo_Sweep();
 #ifdef POST_DST
     postDistanceReadings(distance);
 #endif
-    // auto distance = get_distance(2);
     if (ir_override_active.load())
       return;
 
@@ -274,11 +273,15 @@ void taskLedStrip(void *pvParameters)
     if (turn_direction == TURN_SIGNAL_LEFT || turn_direction == TURN_SIGNAL_RIGHT)
     {
       const bool blink_on = (millis() / TURN_SIGNAL_BLINK_MS) % 2 == 0;
+      const bool brake_lights_active = turnBreakLights.load();
       for (int i = 0; i < LEDS_COUNT; i++)
       {
         // For left signal, LEDs 0-2 and 9-11 blink; for right, LEDs 3-8 blink.
         const bool in_range = (turn_direction == TURN_SIGNAL_LEFT) ? (i < 3 || i >= 9) : (i >= 3 && i < 9);
-        strip.setLedColorData(i, in_range && blink_on ? 0xFF8000 : 0);
+        const uint32_t color = brake_lights_active && i >= 6
+                                   ? 0xFF0000
+                                   : (in_range && blink_on ? 0xFF8000 : 0);
+        strip.setLedColorData(i, color);
       }
       strip.show();
     }
@@ -292,8 +295,14 @@ void taskLedStrip(void *pvParameters)
     }
     else
     {
+      const bool brake_lights_active = turnBreakLights.load();
       for (int i = 0; i < LEDS_COUNT; i++)
-        strip.setLedColorData(i, strip.Wheel((i * 256 / LEDS_COUNT + j) & 255));
+      {
+        const uint32_t color = brake_lights_active && i >= 6
+                                   ? 0xFF0000
+                                   : strip.Wheel((i * 256 / LEDS_COUNT + j) & 255);
+        strip.setLedColorData(i, color);
+      }
 
       strip.show();
       j += 2;
@@ -681,7 +690,7 @@ String performHttpGet(const char *url)
     Serial.printf("HTTP GET failed %s with code: %d\n", url, httpResponseCode);
     if (httpResponseCode < 0)
     {
-     
+
       ESP.restart();
     }
   }

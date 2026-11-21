@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <atomic>
 #include "Freenove_4WD_Car_For_ESP32.h"
 #include "backup_test_distances.h"
 #include <PCF8574.h>
@@ -9,7 +10,7 @@
 #define PCF8574_SCL 14       // Define the SCL pin number
 
 unsigned char sensorValue[4] = {0};
-bool turnBreakLights = false;
+std::atomic<bool> turnBreakLights{false};
 PCF8574 TRACK_SENSOR(PCF8574_ADDRESS);
 
 // Trace module initialization
@@ -228,10 +229,9 @@ std::array<float, 3> Servo_Sweep()
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 {
-  
+  turnBreakLights.store(m1_speed == 0 && m2_speed == 0 &&
+                        m3_speed == 0 && m4_speed == 0);
   m1_speed = MOTOR_1_DIRECTION * constrain(m1_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
-  if (m1_speed ==0)
-    turnBreakLights = true;
   m2_speed = MOTOR_2_DIRECTION * constrain(m2_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m3_speed = MOTOR_3_DIRECTION * constrain(m3_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m4_speed = MOTOR_4_DIRECTION * constrain(m4_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
