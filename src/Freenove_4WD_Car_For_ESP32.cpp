@@ -57,8 +57,7 @@ void PCA9685_Setup(void)
 {
   Wire.begin(PCA9685_SDA, PCA9685_SCL);
 
-  Wire.beginTransmission(PCA9685_ADDRESS);
-  /*
+  Wire.beginTransmission(PCA9685_ADD
   These two writes send a register address and its value to the PCA9685 over I²C.
 
   1) 0x00 selects register 0x00 (MODE1);
@@ -152,7 +151,6 @@ std::array<float, 3> Servo_Sweep()
   }
   Serial.printf("center: %.2f cm ", distances[READ_CENTER]);
 
-
   int angle_start = 60;
   int angle_end = 40;
 
@@ -161,7 +159,7 @@ std::array<float, 3> Servo_Sweep()
     Servo_1_Angle(i);
     delay(100);
     const float reading = Get_Sonar();
-    if (reading >= 0 && reading != 300)
+    if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
       distances[READ_LEFT] = reading;
       Serial.printf("left Angle: %d, distance: %.2f cm ", i, reading);
@@ -176,18 +174,21 @@ std::array<float, 3> Servo_Sweep()
     Servo_1_Angle(i);
     delay(100);
     const float reading = Get_Sonar();
-    if (reading >= 0 && reading != 300)
+    if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
       distances[READ_RIGHT] = reading;
-      Serial.printf("right Angle: %d, distance: %.2f cm \n", i, reading);
+      Serial.printf("right Angle: %d, distance: %.2f cm ", i, reading);
       break;
     }
   }
 
   Servo_1_Angle(90);
   delay(100);
-// #define TEST_BACKUP
+  // Uncomment the following line to use backup test distances instead of live sonar readings.
+  // #define TEST_BACKUP
+
 #ifdef TEST_BACKUP
+  // Use backup test distances for debugging or simulation.
   distances = GetBackupDistanceValues();
 #endif
   return distances;

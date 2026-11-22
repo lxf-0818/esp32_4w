@@ -9,7 +9,7 @@
  *
  * @hardware
  * - Microcontroller: ESP32
- * - Servos: 2 servos controlled via I2C (angles 0-90 degrees)
+ * - Servos: 2 servos controlled via I2C (angles 0-180 degrees)
  * - LEDs: 12x WS2812 RGB LEDs on GPIO 32
  * - Serial: USB/UART at 115200 baud
  *
@@ -23,7 +23,6 @@
  * @date 2026-10-10
  * @version 1.0.0
  */
-const char *getRowCnt = "http://192.168.1.9/rows.php"; // testing php
 
 #include <Arduino.h>
 #include <array>
@@ -59,7 +58,7 @@ constexpr int DRIVE_SPEED = 600;
 constexpr int TURN_SPEED = 800;
 // constexpr uint32_t TURN_90_MS = 200;
 constexpr uint32_t TURN_90_MS = 100;
-constexpr int MOTOR_SPEED = 1000;
+constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
 
 SemaphoreHandle_t xMutex_IR;
@@ -111,14 +110,15 @@ std::array<float, 3> get_distance(int angle_offset_mode);
 void WiFi_Setup_STA(void);
 const char *url = "http://192.168.1.9/truncate_distance.php";
 
-/**
- * @brief Initializes peripherals and starts the application tasks.
- *
- * Sets up the IR mutex, LED strip, ultrasonic sensor, motor controller, and
- * buzzer. Creates the buzzer alert queue and task when resources are available.
- */
 HTTPClient http;
 
+/**
+ * @brief Initializes hardware, starts application tasks, and connects to Wi-Fi.
+ *
+ * Creates the IR mutex, initializes the LED strip and sensors, starts the
+ * buzzer task when its queue is available, and configures the station
+ * connection.
+ */
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
@@ -171,10 +171,11 @@ void setup()
 }
 
 /**
- * @brief Runs the autonomous obstacle-avoidance control loop.
+ * @brief Runs one iteration of autonomous obstacle avoidance.
  *
- * Pauses while manual IR control is active, scans surrounding distances, and
- * drives forward or maneuvers around obstacles based on the sonar readings.
+ * Skips autonomous actions during IR override. Otherwise, scans and posts
+ * distance readings, then drives forward, reverses, or turns according to the
+ * measured clearances.
  */
 void loop()
 {
@@ -230,6 +231,7 @@ void loop()
     else if (distance[READ_LEFT] < distance[READ_RIGHT])
     { // There is also an obstacle on the left
       turn_signal_direction.store(TURN_SIGNAL_LEFT);
+     // Motor_Move(2000, 2000, -2000, -2000); from example script
       moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
       delay(800);
       moveIfAutonomous(0, 0, 0, 0);
@@ -240,6 +242,7 @@ void loop()
     else // There is also an obstacle on the right
     {
       turn_signal_direction.store(TURN_SIGNAL_RIGHT);
+     //   Motor_Move(-2000, -2000, 2000, 2000);
       moveIfAutonomous(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED); // Turn right
       delay(800);
       moveIfAutonomous(0, 0, 0, 0);
@@ -253,7 +256,8 @@ void loop()
 /**
  * @brief Runs the WS2812 status-light animation task.
  *
- * Displays turn and IR-override indicators, or the default rainbow animation.
+ * Displays turn-signal blinking, the red IR-override indicator, red brake
+ * lights on the rear LEDs, or the default rainbow animation.
  *
  * @param pvParameters Pointer to the LED task delay in milliseconds.
  */
@@ -374,11 +378,14 @@ void irTask(void *pvParameters)
 }
 
 /**
- * @brief Measures distances at the center, left, and right servo positions.
+ * @brief Measures sonar distances at the center, left, and right positions.
  *
  * @param angle_offset_mode Uses no angle offset when set to 1; otherwise,
- *                          applies the alternate 30-degree offset.
- * @return Distances indexed by READ_LEFT, READ_CENTER, and READ_RIGHT.
+ *                          adds 30 degrees to the left position and subtracts
+ *                          30 degrees from the right position.
+ * @return Distances in centimeters, indexed by READ_LEFT, READ_CENTER, and
+ *         READ_RIGHT. The array may be partially filled if autonomous
+ *         movement is interrupted.
  */
 std::array<float, 3> get_distance(int angle_offset_mode)
 {
@@ -473,7 +480,7 @@ bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 }
 
 /**
- * @brief Handles an IR remote command.
+ * @brief Handles a received NEC IR remote command.
  *
  * Dispatches motor, turn, servo-position, and reboot commands. Motor operations
  * are synchronized with autonomous control using the IR mutex.
@@ -612,6 +619,13 @@ void turn(int direction)
   delay(200);
   Motor_Move(0, 0, 0, 0);
 }
+
+/**
+ * @brief Connects the ESP32 to the configured Wi-Fi network in station mode.
+ *
+ * Waits up to 10 seconds for a connection. If the connection fails, logs the
+ * failure and halts execution.
+ */
 void WiFi_Setup_STA(void)
 {
   Serial.println("\nConfiguring WiFi in STA (Router Connection) Mode...");
@@ -644,6 +658,17 @@ void WiFi_Setup_STA(void)
       ;
   }
 }
+
+/**
+ * @brief Posts the three sonar readings to the distance endpoint.
+ *
+ * Sends the readings as a JSON POST request when Wi-Fi is connected.
+ *
+ * @param distances Readings in centimeters, indexed by READ_LEFT, READ_CENTER,
+ *                  and READ_RIGHT.
+ * @return true if the endpoint returns a successful HTTP status; false if
+ *         Wi-Fi, client initialization, or the HTTP request fails.
+ */
 bool postDistanceReadings(const std::array<float, 3> &distances)
 {
   if (WiFi.status() != WL_CONNECTED)
@@ -679,6 +704,13 @@ bool postDistanceReadings(const std::array<float, 3> &distances)
   return true;
 }
 
+/**
+ * @brief Performs an HTTP GET request.
+ *
+ * @param url Null-terminated URL to request.
+ * @return The response body for HTTP 200; otherwise an empty string. Restarts
+ *         the ESP32 if the request fails with a transport error.
+ */
 String performHttpGet(const char *url)
 {
   String payload = "";
