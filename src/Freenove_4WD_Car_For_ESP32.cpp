@@ -57,7 +57,8 @@ void PCA9685_Setup(void)
 {
   Wire.begin(PCA9685_SDA, PCA9685_SCL);
 
-  Wire.beginTransmission(PCA9685_ADD
+  Wire.beginTransmission(PCA9685_ADDRESS);
+  /*
   These two writes send a register address and its value to the PCA9685 over I²C.
 
   1) 0x00 selects register 0x00 (MODE1);
