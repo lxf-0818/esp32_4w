@@ -287,7 +287,7 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 // Example: Motor_Turn_Left(2000, 700); Adjust the duration to get a roughly 180° turn on your car and surface.
 
 // Pivot counterclockwise, then stop. Calibrate duration_ms for a 180-degree turn.
-void Motor_Turn_Left(int speed, unsigned long duration_ms)
+void  Motor_Turn_Left(int speed, unsigned long duration_ms)
 {
   const int turn_speed = constrain(speed, 0, MOTOR_SPEED_MAX);
   Serial.printf("turn left %d\n", speed);

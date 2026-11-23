@@ -56,6 +56,21 @@ Servo channels, motor channels, and motor direction settings are defined in
 The configured environment and dependency are listed in
 [`platformio.ini`](platformio.ini).
 
+## Hardware turn-left test
+
+The dedicated turn-left test is excluded from normal test runs because it
+physically moves the wheels. Before running it, lift the car so the wheels
+cannot touch the table or place it in a clear area.
+
+```sh
+pio test -e turn_left_test -f test_turn_left_hardware --upload-port COM_PORT
+```
+
+Replace `COM_PORT` with the ESP32 serial port. Adjust `TURN_LEFT_SPEED` and
+`TURN_LEFT_DURATION_MS` in
+[`test/test_turn_left_hardware/test_main.cpp`](test/test_turn_left_hardware/test_main.cpp)
+to calibrate the turn. The test stops all motors after the configured duration.
+
 ## Runtime behavior
 
 At startup, the firmware starts the LED animation when the strip initializes,
@@ -83,6 +98,11 @@ defaults to `127.0.0.1`; change the account host in the SQL if PHP connects from
 a different machine. The account is granted only `INSERT` access to the
 `distance_readings` table. Keep the endpoint accessible only from the trusted
 local network.
+
+For database verification and negative cases, follow the
+[MySQL distance reading test plan](docs/mysql-distance-test-plan.md). It uses a
+separate read-only account for database assertions; the ESP32 writer account
+should not be granted `SELECT`.
 
 ## Project layout
 
