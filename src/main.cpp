@@ -34,6 +34,7 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <PCF8574.h>
+#include <ArduinoJson.h>
 
 #define RECV_PIN 0 // Infrared receiving pin
 
@@ -60,6 +61,8 @@ constexpr int TURN_SPEED = 800;
 constexpr uint32_t TURN_90_MS = 100;
 constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
+constexpr uint32_t MYSQL_DISTANCE_POLL_MS = 500;
+#define USE_MYSQL_DISTANCE_STEERING 0
 
 SemaphoreHandle_t xMutex_IR;
 QueueHandle_t buzzer_alert_queue = nullptr;
@@ -104,6 +107,8 @@ bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 void turn(int direction);
 bool postDistanceReadings(const std::array<float, 3> &distances);
 String performHttpGet(const char *url);
+bool getMysqlDistances(std::array<float, 3> &distances);
+void runMysqlDistanceSteering();
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -171,6 +176,78 @@ void setup()
 }
 
 /**
+ * @brief Polls MySQL distances and applies the corresponding steering command.
+ *
+ * A failed read stops the motors. Successful readings use the existing
+ * obstacle thresholds and turn directions.
+ */
+void runMysqlDistanceSteering()
+{
+  static uint32_t last_mysql_poll_ms = 0;
+
+  if (millis() - last_mysql_poll_ms < MYSQL_DISTANCE_POLL_MS)
+    return;
+
+  last_mysql_poll_ms = millis();
+
+  std::array<float, 3> mysql_distance = {};
+  if (!getMysqlDistances(mysql_distance))
+  {
+    turn_signal_direction.store(TURN_SIGNAL_NONE);
+    moveIfAutonomous(0, 0, 0, 0);
+    return;
+  }
+
+  if (mysql_distance[READ_CENTER] > OBSTACLE_DISTANCE)
+  {
+    if (mysql_distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)
+    {
+      turn_signal_direction.store(TURN_SIGNAL_LEFT);
+      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, TURN_SPEED, TURN_SPEED);
+      delay(TURN_90_MS);
+      moveIfAutonomous(0, 0, 0, 0);
+      turn_signal_direction.store(TURN_SIGNAL_NONE);
+    }
+    else if (mysql_distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
+    {
+      turn_signal_direction.store(TURN_SIGNAL_RIGHT);
+      moveIfAutonomous(TURN_SPEED, TURN_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
+      delay(TURN_90_MS);
+      moveIfAutonomous(0, 0, 0, 0);
+      turn_signal_direction.store(TURN_SIGNAL_NONE);
+    }
+    else
+    {
+      moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
+    }
+  }
+  else
+  {
+    moveIfAutonomous(0, 0, 0, 0);
+    if (mysql_distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
+    {
+      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
+    }
+    else if (mysql_distance[READ_LEFT] < mysql_distance[READ_RIGHT])
+    {
+      turn_signal_direction.store(TURN_SIGNAL_LEFT);
+      moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
+      delay(800);
+      moveIfAutonomous(0, 0, 0, 0);
+      turn_signal_direction.store(TURN_SIGNAL_NONE);
+    }
+    else
+    {
+      turn_signal_direction.store(TURN_SIGNAL_RIGHT);
+      moveIfAutonomous(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED);
+      delay(800);
+      moveIfAutonomous(0, 0, 0, 0);
+      turn_signal_direction.store(TURN_SIGNAL_NONE);
+    }
+  }
+}
+
+/**
  * @brief Runs one iteration of autonomous obstacle avoidance.
  *
  * Skips autonomous actions during IR override. Otherwise, scans and posts
@@ -184,6 +261,12 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
+
+#if USE_MYSQL_DISTANCE_STEERING
+  runMysqlDistanceSteering();
+  vTaskDelay(pdMS_TO_TICKS(10));
+  return;
+#else
   //  const auto distance = get_distance(1);
   const auto distance = Servo_Sweep();
 #define POST_DST
@@ -251,6 +334,7 @@ void loop()
     }
     delay(10);
   }
+#endif
 }
 
 /**
@@ -669,6 +753,70 @@ void WiFi_Setup_STA(void)
  * @return true if the endpoint returns a successful HTTP status; false if
  *         Wi-Fi, client initialization, or the HTTP request fails.
  */
+bool getMysqlDistances(std::array<float, 3> &distances)
+{
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    Serial.println("MySQL distance GET skipped: WiFi is disconnected");
+    return false;
+  }
+
+  if (!http.begin("http://192.168.1.9/latest_distance.php"))
+  {
+    Serial.println("MySQL distance GET failed to initialize HTTP client");
+    return false;
+  }
+
+  const int httpResponseCode = http.GET();
+  if (httpResponseCode != HTTP_CODE_OK)
+  {
+    Serial.printf("MySQL distance GET failed with HTTP code: %d\n", httpResponseCode);
+    if (httpResponseCode > 0)
+    {
+      Serial.printf("MySQL distance GET response: %s\n", http.getString().c_str());
+    }
+    http.end();
+    return false;
+  }
+
+  JsonDocument document;
+  const String payload = http.getString();
+  http.end();
+
+  const DeserializationError error = deserializeJson(document, payload);
+  if (error)
+  {
+    Serial.printf("MySQL distance JSON parse failed: %s\n", error.c_str());
+    return false;
+  }
+
+  if (!document["left"].is<float>() ||
+      !document["center"].is<float>() ||
+      !document["right"].is<float>())
+  {
+    Serial.println("MySQL distance JSON is missing distance fields");
+    return false;
+  }
+
+  distances[READ_LEFT] = document["left"].as<float>();
+  distances[READ_CENTER] = document["center"].as<float>();
+  distances[READ_RIGHT] = document["right"].as<float>();
+
+  if (distances[READ_LEFT] < 0 || distances[READ_LEFT] > 300 ||
+      distances[READ_CENTER] < 0 || distances[READ_CENTER] > 300 ||
+      distances[READ_RIGHT] < 0 || distances[READ_RIGHT] > 300)
+  {
+    Serial.println("MySQL distance values are out of range");
+    return false;
+  }
+
+  Serial.printf("MySQL distances: left %.2f center %.2f right %.2f\n",
+                distances[READ_LEFT],
+                distances[READ_CENTER],
+                distances[READ_RIGHT]);
+  return true;
+}
+
 bool postDistanceReadings(const std::array<float, 3> &distances)
 {
   if (WiFi.status() != WL_CONNECTED)

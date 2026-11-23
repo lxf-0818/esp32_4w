@@ -18,3 +18,9 @@ CREATE USER IF NOT EXISTS 'esp32_writer'@'127.0.0.1'
 
 GRANT INSERT ON esp32_car.distance_readings
   TO 'esp32_writer'@'127.0.0.1';
+
+CREATE USER IF NOT EXISTS 'esp32_reader'@'127.0.0.1'
+  IDENTIFIED BY 'REPLACE_WITH_A_LONG_RANDOM_PASSWORD';
+
+GRANT SELECT ON esp32_car.distance_readings
+  TO 'esp32_reader'@'127.0.0.1';

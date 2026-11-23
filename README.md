@@ -104,6 +104,39 @@ For database verification and negative cases, follow the
 separate read-only account for database assertions; the ESP32 writer account
 should not be granted `SELECT`.
 
+## Use MySQL distances to steer the car
+
+The MySQL steering option is disabled by default. Set
+`USE_MYSQL_DISTANCE_STEERING` to `1` in
+[`src/main.cpp`](src/main.cpp), then rebuild and upload:
+
+```sh
+pio run -e upesy_wrover -t upload
+```
+
+When enabled, the ESP32 polls `GET http://192.168.1.9/latest_distance.php`
+every 500 ms and uses the newest row's `left`, `center`, and `right` values
+instead of live ultrasonic sensor readings. Deploy
+[`latest_distance.php`](latest_distance.php) to the same web directory as
+`distance.php`; the POST-only distance collection endpoint remains unchanged.
+
+Configure the PHP process with separate database credentials:
+
+- `DB_USER` and `DB_PASSWORD` for the insert-only writer account.
+- `DB_READER_USER=esp32_reader` and `DB_READER_PASSWORD=...` for read access.
+
+[`database.sql`](database.sql) creates the reader account and grants it only
+`SELECT` on `distance_readings`. Replace both placeholder passwords before
+running the SQL.
+
+Verify the latest value with:
+
+```sh
+curl.exe -i http://192.168.1.9/latest_distance.php
+```
+
+Set the option back to `0` to restore live ultrasonic steering.
+
 ## Project layout
 
 - `src/main.cpp` — application setup, obstacle-avoidance loop, distance
