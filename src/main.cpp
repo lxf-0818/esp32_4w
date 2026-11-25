@@ -39,7 +39,7 @@
 
 #define RECV_PIN 0 // Infrared receiving pin
 
-#define USE_MYSQL_DISTANCE_STEERING 0
+#define USE_MYSQL_DISTANCE_STEERING 1
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
 #define LEDS_COUNT 12        // Define the count of WS2812
@@ -63,8 +63,7 @@ constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
 constexpr int TURN_SPEED = 800;
-// constexpr uint32_t TURN_90_MS = 200;
-constexpr uint32_t TURN_90_MS = 100;
+constexpr uint32_t TURN_90_MS = 200;
 constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
 constexpr uint32_t MYSQL_DISTANCE_POLL_MS = 500;
@@ -263,12 +262,12 @@ void loop()
   }
   else // There is an obstacle ahead
   {
-    if (!moveIfAutonomous(0, 0, 0, 0)) //STOP to judge distance
+    if (!moveIfAutonomous(0, 0, 0, 0)) // STOP to judge distance
       return;
     auto distance = Servo_Sweep();
-    // #ifdef POST_DST
-    //     postDistanceReadings(distance);
-    // #endif
+    #ifdef POST_DST
+        postDistanceReadings(distance);
+    #endif
     if (ir_override_active.load())
       return;
 
@@ -282,15 +281,18 @@ void loop()
       turn_signal_direction.store(TURN_SIGNAL_LEFT);
       // Motor_Move(2000, 2000, -2000, -2000); from example script
       moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
+      delay(TURN_90_MS);
+      moveIfAutonomous(0, 0, 0, 0);
       turn_signal_direction.store(TURN_SIGNAL_NONE);
       requestBuzzerAlert(2, 2);
     }
-
     else // There is also an obstacle on the right
     {
       turn_signal_direction.store(TURN_SIGNAL_RIGHT);
       //   Motor_Move(-2000, -2000, 2000, 2000);
       moveIfAutonomous(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED); // Turn right
+      delay(TURN_90_MS);
+      moveIfAutonomous(0, 0, 0, 0);
       turn_signal_direction.store(TURN_SIGNAL_NONE);
       requestBuzzerAlert(3, 3);
     }
