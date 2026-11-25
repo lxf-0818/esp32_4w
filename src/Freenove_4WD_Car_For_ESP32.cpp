@@ -131,69 +131,6 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
   }
 }
 
-// Scan the left side in 5-degree steps from 10 to 70 degrees, read the center
-// at 90 degrees, then scan the right side from 100 to 170 degrees. Each side
-// scan stops at its first sonar reading other than the 300 cm timeout value.
-// The returned array uses READ_LEFT, READ_CENTER, and READ_RIGHT indexes.
-// If no valid reading is found for left or right, the corresponding entry in the returned array
-// will remain at the default value (SONAR_TIMEOUT_DISTANCE), indicating no valid measurement was obtained.
-std::array<float, 3> Servo_Sweep()
-{
-  constexpr float SONAR_TIMEOUT_DISTANCE = 300.0f;
-  std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
-
-  Servo_1_Angle(90);
-  delay(300);
-  distances[READ_CENTER] = Get_Sonar(); // Center
-  if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
-  {
-    Motor_Move(0, 0, 0, 0);
-    Serial.printf("sweep stop: %.2f cm ", distances[READ_CENTER]);
-  }
-  Serial.printf("center: %.2f cm ", distances[READ_CENTER]);
-
-  int angle_start = 60;
-  int angle_end = 40;
-
-  for (int i = angle_start; i >=  angle_end; i -= 5)
-  {
-    Servo_1_Angle(i);
-    delay(100);
-    const float reading = Get_Sonar();
-    if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
-    {
-      distances[READ_LEFT] = reading;
-      Serial.printf("left Angle: %d, distance: %.2f cm ", i, reading);
-      break;
-    }
-  }
-  angle_start = 100;
-  angle_end = 150;
-
-  for (int i = angle_start; i <= angle_end; i += 5)
-  {
-    Servo_1_Angle(i);
-    delay(100);
-    const float reading = Get_Sonar();
-    if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
-    {
-      distances[READ_RIGHT] = reading;
-      Serial.printf("right Angle: %d, distance: %.2f cm ", i, reading);
-      break;
-    }
-  }
-
-  Servo_1_Angle(90);
-  delay(100);
-  // Uncomment the following line to use backup test distances instead of live sonar readings.
-  // #define TEST_BACKUP
-
-#ifdef TEST_BACKUP
-  // Use backup test distances for debugging or simulation.
-  distances = GetBackupDistanceValues();
-#endif
-  return distances;
-}
 
 // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
 // const uint32_t now = millis();

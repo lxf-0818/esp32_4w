@@ -115,8 +115,11 @@ pio run -e upesy_wrover -t upload
 ```
 
 When enabled, the ESP32 polls `GET http://192.168.1.9/latest_distance.php`
-every 500 ms and uses the newest row's `left`, `center`, and `right` values
-instead of live ultrasonic sensor readings. Deploy
+every 500 ms and consumes rows in ascending `id` order, one row per poll.
+It sends its last-read ID as `after_id`; the endpoint returns the next row.
+This mode does not scan or POST new distances; another source must insert rows
+if the steering values should change. When no newer row is available, the
+endpoint returns `204` and the motors stop until another row is added. Deploy
 [`latest_distance.php`](latest_distance.php) to the same web directory as
 `distance.php`; the POST-only distance collection endpoint remains unchanged.
 
@@ -132,7 +135,7 @@ running the SQL.
 Verify the latest value with:
 
 ```sh
-curl.exe -i http://192.168.1.9/latest_distance.php
+curl.exe -i "http://192.168.1.9/latest_distance.php?after_id=0"
 ```
 
 Set the option back to `0` to restore live ultrasonic steering.

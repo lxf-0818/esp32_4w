@@ -30,7 +30,6 @@ void PCA9685_Setup(void);              //servo initialization
 void Servo_1_Angle(float angle);     //Set the rotation parameters of servo 1, and the parameters are 0-180 degrees
 void Servo_2_Angle(float angle);     //Set the rotation parameters of servo 2, and the parameters are 0-180 degrees
 void Servo_Sweep(int servo_id, int angle_start, int angle_end);//Servo sweep function;
-std::array<float, 3> Servo_Sweep();//Servo sweep function;
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);//A function to control the car motor
 void Motor_Turn_Left(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn
 void Motor_Turn_Around_Right(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn

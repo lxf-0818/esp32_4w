@@ -16,6 +16,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     respond(405, ['error' => 'method_not_allowed']);
 }
 
+$afterId = $_GET['after_id'] ?? '0';
+if (!is_string($afterId) || !preg_match('/\A[0-9]+\z/', $afterId)) {
+    respond(400, ['error' => 'invalid_after_id']);
+}
+
 $dbHost = getenv('DB_HOST') ?: '127.0.0.1';
 $dbName = getenv('DB_NAME');
 $dbUser = getenv('DB_READER_USER');
@@ -39,16 +44,20 @@ try {
         ]
     );
 
-    $statement = $pdo->query(
+    $statement = $pdo->prepare(
         'SELECT id, left_cm, center_cm, right_cm, recorded_at
          FROM distance_readings
-         ORDER BY id DESC
+         WHERE id > :after_id
+         ORDER BY id ASC
          LIMIT 1'
     );
+    $statement->bindValue(':after_id', $afterId, PDO::PARAM_STR);
+    $statement->execute();
     $row = $statement->fetch(PDO::FETCH_ASSOC);
 
     if ($row === false) {
-        respond(404, ['error' => 'no_distance_readings']);
+        http_response_code(204);
+        exit;
     }
 
     respond(200, [
