@@ -91,6 +91,7 @@ TaskHandle_t led_strip_task_handle, ir_task_handle;
 TaskHandle_t buzzer_task_handle;
 Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
 Freenove_ESP32_IR_Recv ir_recv(RECV_PIN); // Create a class object used to receive class
+int photosensitive_init_value = 0;
 void flashSSD(const std::array<float, 3> &distance);
 bool checkSSD();
 
@@ -102,13 +103,14 @@ struct BuzzerAlertRequest
   int beat;
   int rebeat;
 };
-
+int Get_Photosensitive(void);
 void taskLedStrip(void *pvParameters);
 void taskBuzzer(void *pvParameters);
 void requestBuzzerAlert(int beat, int rebeat);
 void handleControl(unsigned long value);
 void irTask(void *pvParameters);
 void PCA9685_Setup();
+void Photosensitive_Setup(void);
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 bool setAutonomousServoAngles(float angle, bool set_second_servo = false);
 bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
@@ -124,14 +126,21 @@ void performAutonomousTurn(int signal_direction,
                            int m3_speed,
                            int m4_speed,
                            int alert_beat);
-
+int Get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
+void foo(const auto judged_distance);
+
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
 void WiFi_Setup_STA(void);
+void photosensitive();
 const char *url = "http://192.168.1.9/truncate_distance.php";
 
 HTTPClient http;
+
+#define PHOTOSENSITIVE_PIN 33         // Define the pins that ESP32 reads photosensitive
+int photosensitiveADC;                // Defines a variable to store ADC values
+int photosensitive_sensitivity = 100; // Set the sensitivity of the photosensitive resistor trolley
 
 /**
  * @brief Initializes hardware, starts application tasks, and connects to Wi-Fi.
@@ -167,6 +176,8 @@ void setup()
   Ultrasonic_Setup();
   PCA9685_Setup(); // Motor PCA9685 chip initializes
   Track_Setup();   // Trace module initialization
+  Photosensitive_Setup();
+  photosensitive_init_value = Get_Photosensitive();
 
   Buzzer_Setup(); // Buzzer initialization function
   buzzer_alert_queue = xQueueCreate(BUZZER_ALERT_QUEUE_LENGTH, sizeof(BuzzerAlertRequest));
@@ -183,7 +194,7 @@ void setup()
   }
   else
   {
-    requestBuzzerAlert(4, 3);
+    requestBuzzerAlert(1,1);
     WiFi_Setup_STA();
     ssd_available = checkSSD();
     delay(1000); // delay setup() to give the user time to overide to the IR mode
@@ -199,7 +210,9 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
-
+  photosensitiveADC = analogRead(PHOTOSENSITIVE_PIN); // Read the photosensitive resistance value
+  Serial.print("photosensitiveADC: ");
+  Serial.println(photosensitiveADC);
 #if USE_MYSQL_DISTANCE_STEERING
   runMysqlDistanceSteering();
   vTaskDelay(pdMS_TO_TICKS(10));
@@ -670,7 +683,7 @@ void handleControl(unsigned long value)
     break;
     // Servo_2_Angle(90);
     // Serial.println("setting servo 2 degress pointing right");
-    break;
+    // break;
   case 0xff42bd: // Receive the number 7
     ir_override_active.store(true);
     Servo_1_Angle(0);
@@ -686,6 +699,13 @@ void handleControl(unsigned long value)
     Serial.println("setting servo 1 180 degress pointing left");
     Servo_1_Angle(180);
     break;
+
+  case 0xff22dd: // Receive the number "TEST"
+    ir_override_active.store(true);
+    Serial.println("runing photosensitive test");
+    photosensitive();
+    break;
+    //
   case 0xffffffff: // NEC repeat frame; keep the current manual command.
     break;
   default:
@@ -926,6 +946,7 @@ String performHttpGet(const char *url)
  */
 void applyDistanceSteering(const std::array<float, 3> &distance)
 {
+
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE)
   {
     if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)
@@ -947,6 +968,7 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
   }
   else
   {
+    // foo(distance);
     moveIfAutonomous(0, 0, 0, 0); // stop to judge
     if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
     {
@@ -1059,4 +1081,53 @@ void performAutonomousTurn(int signal_direction,
 
   if (alert_beat > 0)
     requestBuzzerAlert(alert_beat, alert_beat);
+}
+void foo(const auto judged_distance)
+{
+  switch (drive::decide_obstacle(judged_distance, OBSTACLE_DISTANCE_LOW))
+  {
+  case drive::ObstacleAction::reverse:
+    requestBuzzerAlert(1, 1);
+    moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
+    break;
+
+  case drive::ObstacleAction::obstacle_right:
+    performAutonomousTurn(TURN_SIGNAL_RIGHT, -MOTOR_SPEED, -MOTOR_SPEED,
+                          MOTOR_SPEED, MOTOR_SPEED, 3);
+    break;
+  case drive::ObstacleAction::obstacle_left:
+    performAutonomousTurn(TURN_SIGNAL_LEFT, MOTOR_SPEED, MOTOR_SPEED,
+                          -MOTOR_SPEED, -MOTOR_SPEED, 2);
+    break;
+
+  case drive::ObstacleAction::hold:
+    break;
+  }
+}
+void photosensitive(void)
+{
+  if (Get_Photosensitive() < (photosensitive_init_value - photosensitive_sensitivity))
+  {
+    Serial.printf("left\n");
+    // wheel(2,100);
+    Motor_Move(-2000, -2000, 2000, 2000);
+    delay(1000);
+    Motor_Move(0, 0, 0, 0);
+  }
+  // There is a light source on the right side of the car
+  else if (Get_Photosensitive() > (photosensitive_init_value + photosensitive_sensitivity))
+  {
+    //    wheel(1,100);
+    Serial.printf("rigth\n");
+    Motor_Move(2000, 2000, -2000, -2000);
+    delay(1000);
+    Motor_Move(0, 0, 0, 0);
+  }
+  // The light is in the middle of the car
+  else
+  {
+    //   eyesBlink(100);
+    Serial.printf("middle\n");
+    Motor_Move(0, 0, 0, 0);
+  }
 }
