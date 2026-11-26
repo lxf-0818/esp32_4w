@@ -40,7 +40,7 @@
 #define RECV_PIN 0 // Infrared receiving pin
 
 #define POST_DST
-#define USE_MYSQL_DISTANCE_STEERING 0
+#define USE_MYSQL_DISTANCE_STEERING 1
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
 #define LEDS_COUNT 12        // Define the count of WS2812

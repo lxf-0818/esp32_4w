@@ -1,0 +1,21 @@
+name: Build firmware
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: pip install platformio
+      - run: pio run -e upesy_wrover
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-build
+          path: .pio/build/upesy_wrover/
