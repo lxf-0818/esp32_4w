@@ -36,11 +36,12 @@
 #include <PCF8574.h>
 #include <ArduinoJson.h>
 #include <Adafruit_SSD1306.h>
+#include "drive_decision.h"
 
 #define RECV_PIN 0 // Infrared receiving pin
 
 #define POST_DST
-#define USE_MYSQL_DISTANCE_STEERING 1
+#define USE_MYSQL_DISTANCE_STEERING 0
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
 #define LEDS_COUNT 12        // Define the count of WS2812
@@ -209,50 +210,58 @@ void loop()
   postDistanceReadings(distance);
 #endif
 
-  if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
+  switch (drive::decide_clear_path(distance, OBSTACLE_DISTANCE,
+                                   OBSTACLE_DISTANCE_LOW))
   {
-    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
-    {
-      performAutonomousTurn(TURN_SIGNAL_LEFT, -DRIVE_SPEED, -DRIVE_SPEED,
-                            TURN_SPEED, TURN_SPEED, 3);
-    }
-    else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
-    {
-      performAutonomousTurn(TURN_SIGNAL_RIGHT, TURN_SPEED, TURN_SPEED,
-                            -DRIVE_SPEED, -DRIVE_SPEED, 4);
-    }
-    else // There are no obstacles around
-      moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
-    delay(10);
-  }
-  else // There is an obstacle ahead
+  case drive::ClearPathAction::avoid_right:
+    performAutonomousTurn(TURN_SIGNAL_LEFT, -DRIVE_SPEED, -DRIVE_SPEED,
+                          TURN_SPEED, TURN_SPEED, 3);
+    break;
+
+  case drive::ClearPathAction::avoid_left:
+    performAutonomousTurn(TURN_SIGNAL_RIGHT, TURN_SPEED, TURN_SPEED,
+                          -DRIVE_SPEED, -DRIVE_SPEED, 4);
+    break;
+
+  case drive::ClearPathAction::forward:
+    moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
+    break;
+
+  case drive::ClearPathAction::obstacle_ahead:
   {
     if (!moveIfAutonomous(0, 0, 0, 0)) // STOP to judge distance
       return;
-    auto distance = Servo_Sweep();
+    const auto judged_distance = Servo_Sweep();
 #ifdef POST_DST
-    postDistanceReadings(distance);
+    postDistanceReadings(judged_distance);
 #endif
     if (ir_override_active.load())
       return;
 
-    if (distance[READ_CENTER] < OBSTACLE_DISTANCE)
+    switch (drive::decide_obstacle(judged_distance, OBSTACLE_DISTANCE_LOW))
     {
+    case drive::ObstacleAction::reverse:
       requestBuzzerAlert(1, 1);
       moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
-    } // The car got too close to the obstacle
-    else if (distance[READ_LEFT] < distance[READ_RIGHT])
-    { // There is also an obstacle on the left
+      break;
+
+    case drive::ObstacleAction::obstacle_left:
       performAutonomousTurn(TURN_SIGNAL_LEFT, MOTOR_SPEED, MOTOR_SPEED,
                             -MOTOR_SPEED, -MOTOR_SPEED, 2);
-    }
-    else // There is also an obstacle on the right
-    {
+      break;
+
+    case drive::ObstacleAction::obstacle_right:
       performAutonomousTurn(TURN_SIGNAL_RIGHT, -MOTOR_SPEED, -MOTOR_SPEED,
                             MOTOR_SPEED, MOTOR_SPEED, 3);
+      break;
+
+    case drive::ObstacleAction::hold:
+      break;
     }
-    delay(10);
+    break;
   }
+  }
+  delay(10);
 #endif
 }
 

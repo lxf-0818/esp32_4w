@@ -3,52 +3,49 @@
 
 #include <Arduino.h>
 #include <PCA9685.h>
-#define PCA9685_SERVO_SDA 13                    //Define SDA pins
-#define PCA9685_SERVO_SCL 14                    //Define SCL pins
+#define PCA9685_SERVO_SDA 13 // Define SDA pins
+#define PCA9685_SERVO_SCL 14 // Define SCL pins
 
 #ifndef PCA9685_ADDRESS
-#define PCA9685_ADDRESS   0x5F
+#define PCA9685_ADDRESS 0x5F
 #endif
 
-
-#define MOTOR_1_DIRECTION     1 //If the direction is reversed, change 1 to -1
-#define MOTOR_2_DIRECTION     1 //If the direction is reversed, change 1 to -1
-#define MOTOR_3_DIRECTION     -1 //If the direction is reversed, change 1 to -1
-#define MOTOR_4_DIRECTION     -1 //If the direction is reversed, change 1 to -1
+#define MOTOR_1_DIRECTION 1  // If the direction is reversed, change 1 to -1
+#define MOTOR_2_DIRECTION 1  // If the direction is reversed, change 1 to -1
+#define MOTOR_3_DIRECTION -1 // If the direction is reversed, change 1 to -1
+#define MOTOR_4_DIRECTION -1 // If the direction is reversed, change 1 to -1
 #define OBSTACLE_DISTANCE 40
-#define OBSTACLE_DISTANCE_LOW 20
+#define OBSTACLE_DISTANCE_LOW 25
 #define READ_LEFT 0
 #define READ_CENTER 1
 #define READ_RIGHT 2
 
-
-
-void PCA9685_Close_Com_Address(void);//Close the PCA9685 public address
+void PCA9685_Close_Com_Address(void); // Close the PCA9685 public address
 
 /////////////////////PCA9685 drive area//////////////////////////////////////
-void PCA9685_Setup(void);              //servo initialization
-void Servo_1_Angle(float angle);     //Set the rotation parameters of servo 1, and the parameters are 0-180 degrees
-void Servo_2_Angle(float angle);     //Set the rotation parameters of servo 2, and the parameters are 0-180 degrees
-void Servo_Sweep(int servo_id, int angle_start, int angle_end);//Servo sweep function;
-void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);//A function to control the car motor
-void Motor_Turn_Left(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn
-void Motor_Turn_Around_Right(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn
+void PCA9685_Setup(void);                                                // servo initialization
+void Servo_1_Angle(float angle);                                         // Set the rotation parameters of servo 1, and the parameters are 0-180 degrees
+void Servo_2_Angle(float angle);                                         // Set the rotation parameters of servo 2, and the parameters are 0-180 degrees
+void Servo_Sweep(int servo_id, int angle_start, int angle_end);          // Servo sweep function;
+void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed); // A function to control the car motor
+void Motor_Turn_Left(int speed, unsigned long duration_ms);              // Pivot left; tune duration_ms for a 180-degree turn
+void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);      // Pivot left; tune duration_ms for a 180-degree turn
 
 //////////////////////Buzzer drive area////////////////////////////////////
-void Buzzer_Setup(void);                //Buzzer initialization
-void Buzzer_Alert(int beat, int rebeat);//Buzzer alarm function
+void Buzzer_Setup(void);                 // Buzzer initialization
+void Buzzer_Alert(int beat, int rebeat); // Buzzer alarm function
 
 ////////////////////Battery drive area/////////////////////////////////////
-int Get_Battery_Voltage_ADC(void);   //Gets the battery ADC value
-float Get_Battery_Voltage(void);     //Get the battery voltage value
-void Set_Battery_Coefficient(float coefficient);//Set the partial pressure coefficient
+int Get_Battery_Voltage_ADC(void);               // Gets the battery ADC value
+float Get_Battery_Voltage(void);                 // Get the battery voltage value
+void Set_Battery_Coefficient(float coefficient); // Set the partial pressure coefficient
 
 ////////////////////Photosensitive drive area//////////////////////////////
-void Photosensitive_Setup(void);           //Photosensitive initialization
-int Get_Photosensitive(void);              //Gets the photosensitive resistance value
+void Photosensitive_Setup(void); // Photosensitive initialization
+int Get_Photosensitive(void);    // Gets the photosensitive resistance value
 
 /////////////////////Ultrasonic drive area/////////////////////////////////
-void Ultrasonic_Setup(void);//Ultrasonic initialization
-float Get_Sonar(void);//Obtain ultrasonic distance data
+void Ultrasonic_Setup(void); // Ultrasonic initialization
+float Get_Sonar(void);       // Obtain ultrasonic distance data
 
 #endif
