@@ -39,7 +39,8 @@
 
 #define RECV_PIN 0 // Infrared receiving pin
 
-#define USE_MYSQL_DISTANCE_STEERING 1
+#define POST_DST
+#define USE_MYSQL_DISTANCE_STEERING 0
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
 #define LEDS_COUNT 12        // Define the count of WS2812
@@ -52,6 +53,7 @@
 #define SCREEN_HEIGHT 64     // OLED display height, in pixels
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 #define SSD_ADDR 0x3c
+bool ssd_available = false;
 
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
 constexpr int TURN_SIGNAL_NONE = 0;
@@ -115,6 +117,12 @@ String performHttpGet(const char *url);
 bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id);
 void runMysqlDistanceSteering();
 void applyDistanceSteering(const std::array<float, 3> &distance);
+void performAutonomousTurn(int signal_direction,
+                           int m1_speed,
+                           int m2_speed,
+                           int m3_speed,
+                           int m4_speed,
+                           int alert_beat);
 
 std::array<float, 3> Servo_Sweep();
 std::array<float, 3> get_distance(int angle_offset_mode);
@@ -156,7 +164,7 @@ void setup()
 
   // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
   Ultrasonic_Setup();
-  PCA9685_Setup(); // PCA9685 chip initializes
+  PCA9685_Setup(); // Motor PCA9685 chip initializes
   Track_Setup();   // Trace module initialization
 
   Buzzer_Setup(); // Buzzer initialization function
@@ -176,48 +184,13 @@ void setup()
   {
     requestBuzzerAlert(4, 3);
     WiFi_Setup_STA();
-    if (checkSSD())
-      Serial.printf("ssd conected"); //  is OLED SSD connected?
-    delay(1000);                     // delay setup() to give the user time to overide to the IR mode
+    ssd_available = checkSSD();
+    delay(1000); // delay setup() to give the user time to overide to the IR mode
   }
 
   Serial.println("hello world");
 }
 
-/**
- * @brief Polls MySQL distances and applies the corresponding steering command.
- *
- * Each poll consumes the next database row after the last successfully read
- * ID. A missing row or failed read stops the motors.
- */
-void runMysqlDistanceSteering()
-{
-  static uint32_t last_mysql_poll_ms = 0;
-  static uint64_t last_read_id = 0;
-
-  if (millis() - last_mysql_poll_ms < MYSQL_DISTANCE_POLL_MS)
-    return;
-
-  last_mysql_poll_ms = millis();
-
-  std::array<float, 3> mysql_distance = {};
-  if (!getMysqlDistances(mysql_distance, last_read_id))
-  {
-    turn_signal_direction.store(TURN_SIGNAL_NONE);
-    moveIfAutonomous(0, 0, 0, 0);
-    return;
-  }
-
-  applyDistanceSteering(mysql_distance);
-}
-
-/**
- * @brief Runs one iteration of autonomous obstacle avoidance.
- *
- * Skips autonomous actions during IR override. Otherwise, scans and posts
- * distance readings, then drives forward, reverses, or turns according to the
- * measured clearances.
- */
 void loop()
 {
   if (ir_override_active.load())
@@ -231,30 +204,22 @@ void loop()
   vTaskDelay(pdMS_TO_TICKS(10));
   return;
 #else
-  //  const auto distance = get_distance(1);
   const auto distance = Servo_Sweep();
-#define POST_DST
 #ifdef POST_DST
   postDistanceReadings(distance);
 #endif
-  // applyDistanceSteering(distance);
+
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
     {
-      turn_signal_direction.store(TURN_SIGNAL_LEFT);
-      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, TURN_SPEED, TURN_SPEED);
-      delay(TURN_90_MS);
-      moveIfAutonomous(0, 0, 0, 0);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      performAutonomousTurn(TURN_SIGNAL_LEFT, -DRIVE_SPEED, -DRIVE_SPEED,
+                            TURN_SPEED, TURN_SPEED, 3);
     }
     else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
     {
-      turn_signal_direction.store(TURN_SIGNAL_RIGHT);
-      moveIfAutonomous(TURN_SPEED, TURN_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
-      delay(TURN_90_MS);
-      moveIfAutonomous(0, 0, 0, 0);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      performAutonomousTurn(TURN_SIGNAL_RIGHT, TURN_SPEED, TURN_SPEED,
+                            -DRIVE_SPEED, -DRIVE_SPEED, 4);
     }
     else // There are no obstacles around
       moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
@@ -265,9 +230,9 @@ void loop()
     if (!moveIfAutonomous(0, 0, 0, 0)) // STOP to judge distance
       return;
     auto distance = Servo_Sweep();
-    #ifdef POST_DST
-        postDistanceReadings(distance);
-    #endif
+#ifdef POST_DST
+    postDistanceReadings(distance);
+#endif
     if (ir_override_active.load())
       return;
 
@@ -278,23 +243,13 @@ void loop()
     } // The car got too close to the obstacle
     else if (distance[READ_LEFT] < distance[READ_RIGHT])
     { // There is also an obstacle on the left
-      turn_signal_direction.store(TURN_SIGNAL_LEFT);
-      // Motor_Move(2000, 2000, -2000, -2000); from example script
-      moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
-      delay(TURN_90_MS);
-      moveIfAutonomous(0, 0, 0, 0);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
-      requestBuzzerAlert(2, 2);
+      performAutonomousTurn(TURN_SIGNAL_LEFT, MOTOR_SPEED, MOTOR_SPEED,
+                            -MOTOR_SPEED, -MOTOR_SPEED, 2);
     }
     else // There is also an obstacle on the right
     {
-      turn_signal_direction.store(TURN_SIGNAL_RIGHT);
-      //   Motor_Move(-2000, -2000, 2000, 2000);
-      moveIfAutonomous(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED); // Turn right
-      delay(TURN_90_MS);
-      moveIfAutonomous(0, 0, 0, 0);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
-      requestBuzzerAlert(3, 3);
+      performAutonomousTurn(TURN_SIGNAL_RIGHT, -MOTOR_SPEED, -MOTOR_SPEED,
+                            MOTOR_SPEED, MOTOR_SPEED, 3);
     }
     delay(10);
   }
@@ -493,7 +448,8 @@ std::array<float, 3> Servo_Sweep()
 #ifdef TEST_BACKUP
   distances = GetBackupDistanceValues();
 #endif
-  // flashSSD(distances);
+  if (ssd_available)
+    flashSSD(distances);
 
   return distances;
 }
@@ -695,8 +651,16 @@ void handleControl(unsigned long value)
     break;
   case 0xff10ef: // Receive the number 4
     ir_override_active.store(true);
-    Servo_2_Angle(90);
-    Serial.println("setting servo 2 degress pointing right");
+    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("IR Mutex timed out waiting for IR mutex");
+      return;
+    }
+    runMysqlDistanceSteering();
+    xSemaphoreGive(xMutex_IR);
+    break;
+    // Servo_2_Angle(90);
+    // Serial.println("setting servo 2 degress pointing right");
     break;
   case 0xff42bd: // Receive the number 7
     ir_override_active.store(true);
@@ -1031,4 +995,59 @@ bool checkSSD()
     Serial.println("no I2C device found "); /*print this line if I2C device found*/
 
   return nDevices;
+}
+
+/**
+ * @brief Polls MySQL distances and applies the corresponding steering command.
+ *
+ * Each poll consumes the next database row after the last successfully read
+ * ID. A missing row or failed read stops the motors.
+ */
+void runMysqlDistanceSteering()
+{
+  static uint32_t last_mysql_poll_ms = 0;
+  static uint64_t last_read_id = 0;
+
+  if (millis() - last_mysql_poll_ms < MYSQL_DISTANCE_POLL_MS)
+    return;
+
+  last_mysql_poll_ms = millis();
+
+  std::array<float, 3> mysql_distance = {};
+  if (!getMysqlDistances(mysql_distance, last_read_id))
+  {
+    turn_signal_direction.store(TURN_SIGNAL_NONE);
+    moveIfAutonomous(0, 0, 0, 0);
+    return;
+  }
+
+  applyDistanceSteering(mysql_distance);
+}
+
+/**
+ * @brief Runs one iteration of autonomous obstacle avoidance.
+ *
+ * Skips autonomous actions during IR override. Otherwise, scans and posts
+ * distance readings, then drives forward, reverses, or turns according to the
+ * measured clearances.
+ */
+
+/**
+ * @brief Executes a signaled autonomous turn and optionally queues an alert.
+ */
+void performAutonomousTurn(int signal_direction,
+                           int m1_speed,
+                           int m2_speed,
+                           int m3_speed,
+                           int m4_speed,
+                           int alert_beat)
+{
+  turn_signal_direction.store(signal_direction);
+  moveIfAutonomous(m1_speed, m2_speed, m3_speed, m4_speed);
+  delay(TURN_90_MS);
+  moveIfAutonomous(0, 0, 0, 0);
+  turn_signal_direction.store(TURN_SIGNAL_NONE);
+
+  if (alert_beat > 0)
+    requestBuzzerAlert(alert_beat, alert_beat);
 }
