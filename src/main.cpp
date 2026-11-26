@@ -931,7 +931,7 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
       moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
       turn_signal_direction.store(TURN_SIGNAL_NONE);
     }
-    else
+    else // test github compile
     {
       moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
     }
