@@ -54,8 +54,8 @@
 #define SCREEN_HEIGHT 64     // OLED display height, in pixels
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 #define SSD_ADDR 0x3c
-bool ssd_available = false;
 
+// global vars
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
 constexpr int TURN_SIGNAL_NONE = 0;
 constexpr int TURN_SIGNAL_LEFT = -1;
@@ -70,16 +70,10 @@ constexpr uint32_t TURN_90_MS = 200;
 constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
 constexpr uint32_t MYSQL_DISTANCE_POLL_MS = 500;
-
+const char *url = "http://192.168.1.9/truncate_distance.php";
+bool ssd_available = false;
 SemaphoreHandle_t xMutex_IR;
 QueueHandle_t buzzer_alert_queue = nullptr;
-
-// declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
-// The autonomous driving loop and LED task read it to decide whether to pause autonomous control and show
-// the override indicator. std::atomic makes those reads and writes safe across
-// tasks without needing a mutex just to access the flag.
-std::atomic<bool> ir_override_active{false};
-std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
 extern std::atomic<bool> turnBreakLights;
 void Track_Setup();
 uint32_t led_strip_delay = LED_STRIP_DELAY_MS;
@@ -92,8 +86,13 @@ TaskHandle_t buzzer_task_handle;
 Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
 Freenove_ESP32_IR_Recv ir_recv(RECV_PIN); // Create a class object used to receive class
 int photosensitive_init_value = 0;
-void flashSSD(const std::array<float, 3> &distance);
-bool checkSSD();
+
+// declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
+// The autonomous driving loop and LED task read it to decide whether to pause autonomous control and show
+// the override indicator. std::atomic makes those reads and writes safe across
+// tasks without needing a mutex just to access the flag.
+std::atomic<bool> ir_override_active{false};
+std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
 
 /**
  * @brief Describes a buzzer pattern queued for the buzzer task.
@@ -128,13 +127,14 @@ void performAutonomousTurn(int signal_direction,
                            int alert_beat);
 int Get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
-void foo(const auto judged_distance);
+void decide_obstacle(const auto judged_distance);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
 void WiFi_Setup_STA(void);
 void photosensitive();
-const char *url = "http://192.168.1.9/truncate_distance.php";
+void flashSSD(const std::array<float, 3> &distance);
+bool checkSSD();
 
 HTTPClient http;
 
@@ -194,7 +194,7 @@ void setup()
   }
   else
   {
-    requestBuzzerAlert(1,1);
+    requestBuzzerAlert(1, 1);
     WiFi_Setup_STA();
     ssd_available = checkSSD();
     delay(1000); // delay setup() to give the user time to overide to the IR mode
@@ -210,9 +210,6 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
-  photosensitiveADC = analogRead(PHOTOSENSITIVE_PIN); // Read the photosensitive resistance value
-  Serial.print("photosensitiveADC: ");
-  Serial.println(photosensitiveADC);
 #if USE_MYSQL_DISTANCE_STEERING
   runMysqlDistanceSteering();
   vTaskDelay(pdMS_TO_TICKS(10));
@@ -274,6 +271,7 @@ void loop()
     break;
   }
   }
+  photosensitiveADC = analogRead(PHOTOSENSITIVE_PIN); // Read the photosensitive resistance value
   delay(10);
 #endif
 }
@@ -946,7 +944,7 @@ String performHttpGet(const char *url)
  */
 void applyDistanceSteering(const std::array<float, 3> &distance)
 {
-
+  Serial.printf("applyDst l:%f c:%f r%f \n", distance[0], distance[1], distance[2]);
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE)
   {
     if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)
@@ -968,7 +966,7 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
   }
   else
   {
-    // foo(distance);
+    // decide_obstacle(distance);
     moveIfAutonomous(0, 0, 0, 0); // stop to judge
     if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
     {
@@ -1080,9 +1078,9 @@ void performAutonomousTurn(int signal_direction,
   turn_signal_direction.store(TURN_SIGNAL_NONE);
 
   if (alert_beat > 0)
-    requestBuzzerAlert(alert_beat, alert_beat);
+    requestBuzzerAlert(alert_beat, 1);
 }
-void foo(const auto judged_distance)
+void decide_obstacle(const auto judged_distance) // work in progress 11/26/2026
 {
   switch (drive::decide_obstacle(judged_distance, OBSTACLE_DISTANCE_LOW))
   {
@@ -1118,7 +1116,7 @@ void photosensitive(void)
   else if (Get_Photosensitive() > (photosensitive_init_value + photosensitive_sensitivity))
   {
     //    wheel(1,100);
-    Serial.printf("rigth\n");
+    Serial.printf("right\n");
     Motor_Move(2000, 2000, -2000, -2000);
     delay(1000);
     Motor_Move(0, 0, 0, 0);
