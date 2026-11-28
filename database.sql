@@ -29,3 +29,8 @@ CREATE USER IF NOT EXISTS 'esp32_reader'@'127.0.0.1'
 
 GRANT SELECT ON esp32_car.distance_readings
   TO 'esp32_reader'@'127.0.0.1';
+
+INSERT INTO distance_readings_reverse
+  (left_cm, center_cm, right_cm, expected_action)
+VALUES
+  (80.00, 2.00, 80.00, 'reverse');

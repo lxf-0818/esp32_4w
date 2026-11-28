@@ -37,6 +37,10 @@ The configured thresholds are:
 The left, center, and right values are centimeters and normally range from
 `0` through `300`.
 
+In the MySQL regression path, a reverse action runs the motors backward for
+700 ms, then stops them. A turn action uses a 400 ms pivot pulse, calibrated
+from an observed 45-degree turn at 200 ms; verify the angle on the test surface.
+
 The `distance_readings_test.expected_action` column records the intended result
 for each row. For example:
 

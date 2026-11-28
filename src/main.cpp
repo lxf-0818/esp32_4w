@@ -40,7 +40,7 @@
 
 #define RECV_PIN 0 // Infrared receiving pin
 
-#define POST_DST
+// #define POST_DST
 #define USE_MYSQL_DISTANCE_STEERING 0
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
@@ -52,8 +52,8 @@
 #define PCF8574_SCL 14       // Define the SCL pin number
 #define SCREEN_WIDTH 128     // OLED display width, in pixels
 #define SCREEN_HEIGHT 64     // OLED display height, in pixels
-Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 #define SSD_ADDR 0x3c
+//#define REGRESS_TEST
 
 // global vars
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
@@ -66,7 +66,12 @@ constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
 constexpr int DRIVE_SPEED = 600;
 constexpr int TURN_SPEED = 800;
+#ifdef REGRESS_TEST
+constexpr uint32_t TURN_90_MS = 400;
+#else
 constexpr uint32_t TURN_90_MS = 200;
+#endif
+constexpr uint32_t REVERSE_DURATION_MS = 700;
 constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
 constexpr uint32_t MYSQL_DISTANCE_POLL_MS = 500;
@@ -86,6 +91,7 @@ TaskHandle_t buzzer_task_handle;
 Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
 Freenove_ESP32_IR_Recv ir_recv(RECV_PIN); // Create a class object used to receive class
 int photosensitive_init_value = 0;
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 
 // declares a global, thread-safe Boolean flag initialized to false. IR task sets the flag when manual override is active.
 // The autonomous driving loop and LED task read it to decide whether to pause autonomous control and show
@@ -127,7 +133,7 @@ void performAutonomousTurn(int signal_direction,
                            int alert_beat);
 int Get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
-void decide_obstacle(const auto judged_distance);
+bool readDistancefromMySQL(std::array<float, 3> &distances);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -215,7 +221,17 @@ void loop()
   vTaskDelay(pdMS_TO_TICKS(10));
   return;
 #else
-  const auto distance = Servo_Sweep();
+#ifndef REGRESS_TEST
+  // const auto distance = Servo_Sweep();
+  const auto distance = get_distance(1);
+#else
+  std::array<float, 3> distance = {};
+  if (!readDistancefromMySQL(distance))
+  {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return;
+  }
+#endif
 #ifdef POST_DST
   postDistanceReadings(distance);
 #endif
@@ -241,7 +257,13 @@ void loop()
   {
     if (!moveIfAutonomous(0, 0, 0, 0)) // STOP to judge distance
       return;
-    const auto judged_distance = Servo_Sweep();
+#ifdef REGRESS_TEST
+    const auto judged_distance = distance;
+#else
+    // const auto judged_distance = Servo_Sweep();
+    const auto judged_distance = get_distance(2);
+
+#endif
 #ifdef POST_DST
     postDistanceReadings(judged_distance);
 #endif
@@ -252,7 +274,11 @@ void loop()
     {
     case drive::ObstacleAction::reverse:
       requestBuzzerAlert(1, 1);
-      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
+      if (moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED))
+      {
+        delay(REVERSE_DURATION_MS);
+        moveIfAutonomous(0, 0, 0, 0);
+      }
       break;
 
     case drive::ObstacleAction::obstacle_left:
@@ -275,7 +301,7 @@ void loop()
   delay(10);
 #endif
 }
-
+//
 /**
  * @brief Runs the WS2812 status-light animation task.
  *
@@ -430,34 +456,35 @@ std::array<float, 3> Servo_Sweep()
   }
   Serial.printf("center: %.2f cm ", distances[READ_CENTER]);
 
-  int angle_start = 60;
-  int angle_end = 40;
-
-  for (int i = angle_start; i >= angle_end; i -= 5)
-  {
-    Servo_1_Angle(i);
-    delay(100);
-    const float reading = Get_Sonar();
-    if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
-    {
-      distances[READ_LEFT] = reading;
-      Serial.printf("left Angle: %d, distance: %.2f cm ", i, reading);
-      break;
-    }
-  }
-
-  angle_start = 100;
-  angle_end = 150;
+  int angle_start = 0;
+  int angle_end = 90;
 
   for (int i = angle_start; i <= angle_end; i += 5)
   {
     Servo_1_Angle(i);
-    delay(100);
+    delay(350);
     const float reading = Get_Sonar();
     if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
       distances[READ_RIGHT] = reading;
-      Serial.printf("right Angle: %d, distance: %.2f cm ", i, reading);
+      Serial.printf("rigth Angle: %d, distance: %.2f cm ", i, reading);
+      break;
+    }
+  }
+
+  angle_start = 140;
+  angle_end = 180;
+
+  for (int i = angle_start; i <= angle_end; i += 5)
+  {
+    Servo_1_Angle(i);
+    delay(350);
+    const float reading = Get_Sonar();
+    Serial.printf("right Angle: %d, distance: %.2f cm\n ", i, reading);
+    if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
+    {
+      distances[READ_LEFT] = reading;
+      Serial.printf("right Angle: %d, distance: %.2f cm\n ", i, reading);
       break;
     }
   }
@@ -572,8 +599,6 @@ bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
   if (should_continue)
   {
     Motor_Move(m1_speed, m2_speed, m3_speed, m4_speed);
-    // delay(800);
-    // Motor_Move(0, 0, 0, 0);
   }
   xSemaphoreGive(xMutex_IR);
   return should_continue;
@@ -676,12 +701,10 @@ void handleControl(unsigned long value)
       Serial.println("IR Mutex timed out waiting for IR mutex");
       return;
     }
-    runMysqlDistanceSteering();
+    Servo_2_Angle(90);
+    Serial.println("setting servo 2 degress pointing level");
     xSemaphoreGive(xMutex_IR);
     break;
-    // Servo_2_Angle(90);
-    // Serial.println("setting servo 2 degress pointing right");
-    // break;
   case 0xff42bd: // Receive the number 7
     ir_override_active.store(true);
     Servo_1_Angle(0);
@@ -795,7 +818,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
   char after_id[21];
   snprintf(after_id, sizeof(after_id), "%llu",
            static_cast<unsigned long long>(last_read_id));
-  Serial.printf("row %s\n", after_id);
+  // Serial.printf("row %s\n", after_id);
   const String endpoint = String("http://192.168.1.9/latest_distance.php?after_id=") + after_id;
 
   if (!http.begin(endpoint))
@@ -807,7 +830,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
   const int httpResponseCode = http.GET();
   if (httpResponseCode == 204)
   {
-    Serial.println("No unread MySQL distance row");
+    // Serial.println("No unread MySQL distance row");
     http.end();
     return false;
   }
@@ -966,7 +989,6 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
   }
   else
   {
-    // decide_obstacle(distance);
     moveIfAutonomous(0, 0, 0, 0); // stop to judge
     if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
     {
@@ -1080,28 +1102,7 @@ void performAutonomousTurn(int signal_direction,
   if (alert_beat > 0)
     requestBuzzerAlert(alert_beat, 1);
 }
-void decide_obstacle(const auto judged_distance) // work in progress 11/26/2026
-{
-  switch (drive::decide_obstacle(judged_distance, OBSTACLE_DISTANCE_LOW))
-  {
-  case drive::ObstacleAction::reverse:
-    requestBuzzerAlert(1, 1);
-    moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED); // to reverse
-    break;
 
-  case drive::ObstacleAction::obstacle_right:
-    performAutonomousTurn(TURN_SIGNAL_RIGHT, -MOTOR_SPEED, -MOTOR_SPEED,
-                          MOTOR_SPEED, MOTOR_SPEED, 3);
-    break;
-  case drive::ObstacleAction::obstacle_left:
-    performAutonomousTurn(TURN_SIGNAL_LEFT, MOTOR_SPEED, MOTOR_SPEED,
-                          -MOTOR_SPEED, -MOTOR_SPEED, 2);
-    break;
-
-  case drive::ObstacleAction::hold:
-    break;
-  }
-}
 void photosensitive(void)
 {
   if (Get_Photosensitive() < (photosensitive_init_value - photosensitive_sensitivity))
@@ -1124,8 +1125,18 @@ void photosensitive(void)
   // The light is in the middle of the car
   else
   {
-    //   eyesBlink(100);
     Serial.printf("middle\n");
     Motor_Move(0, 0, 0, 0);
   }
+}
+bool readDistancefromMySQL(std::array<float, 3> &mysql_distance)
+{
+  static uint64_t last_read_id = 0;
+  if (!getMysqlDistances(mysql_distance, last_read_id))
+  {
+    turn_signal_direction.store(TURN_SIGNAL_NONE);
+    moveIfAutonomous(0, 0, 0, 0);
+    return false;
+  }
+  return true;
 }
