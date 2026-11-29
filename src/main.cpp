@@ -37,6 +37,7 @@
 #include <ArduinoJson.h>
 #include <Adafruit_SSD1306.h>
 #include "drive_decision.h"
+#include "camera_pins.h"
 
 #define RECV_PIN 0 // Infrared receiving pin
 
@@ -53,7 +54,7 @@
 #define SCREEN_WIDTH 128     // OLED display width, in pixels
 #define SCREEN_HEIGHT 64     // OLED display height, in pixels
 #define SSD_ADDR 0x3c
-//#define REGRESS_TEST
+// #define REGRESS_TEST
 
 // global vars
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
@@ -88,6 +89,7 @@ int servo_direction = 1;
 uint32_t last_servo_step_ms = 0;
 TaskHandle_t led_strip_task_handle, ir_task_handle;
 TaskHandle_t buzzer_task_handle;
+TaskHandle_t emergency_stop_task_handle = nullptr;
 Freenove_ESP32_WS2812 strip = Freenove_ESP32_WS2812(LEDS_COUNT, LEDS_PIN, CHANNEL, TYPE_GRB);
 Freenove_ESP32_IR_Recv ir_recv(RECV_PIN); // Create a class object used to receive class
 int photosensitive_init_value = 0;
@@ -108,12 +110,13 @@ struct BuzzerAlertRequest
   int beat;
   int rebeat;
 };
-int Get_Photosensitive(void);
+int get_Photosensitive(void);
 void taskLedStrip(void *pvParameters);
 void taskBuzzer(void *pvParameters);
 void requestBuzzerAlert(int beat, int rebeat);
 void handleControl(unsigned long value);
 void irTask(void *pvParameters);
+void taskEmergencyStop(void *pvParameters);
 void PCA9685_Setup();
 void Photosensitive_Setup(void);
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
@@ -125,15 +128,11 @@ String performHttpGet(const char *url);
 bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id);
 void runMysqlDistanceSteering();
 void applyDistanceSteering(const std::array<float, 3> &distance);
-void performAutonomousTurn(int signal_direction,
-                           int m1_speed,
-                           int m2_speed,
-                           int m3_speed,
-                           int m4_speed,
-                           int alert_beat);
-int Get_Photosensitive(void);
+void performAutonomousTurn(int signal_direction, int m1_speed, int m2_speed, int m3_speed, int m4_speed, int alert_beat);
+int get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
 bool readDistancefromMySQL(std::array<float, 3> &distances);
+void ClientConnected();
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -143,6 +142,8 @@ void flashSSD(const std::array<float, 3> &distance);
 bool checkSSD();
 
 HTTPClient http;
+WiFiServer server_Cmd(4000);
+WiFiClient command_client;
 
 #define PHOTOSENSITIVE_PIN 33         // Define the pins that ESP32 reads photosensitive
 int photosensitiveADC;                // Defines a variable to store ADC values
@@ -158,8 +159,7 @@ int photosensitive_sensitivity = 100; // Set the sensitivity of the photosensiti
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
-  // String payload = performHttpGet(url);
-  // Serial.println("WARNING TRUNCATE DB");
+
   xMutex_IR = xSemaphoreCreateMutex();
   if (xMutex_IR == NULL)
   {
@@ -170,20 +170,35 @@ void setup()
     xTaskCreatePinnedToCore(taskLedStrip, "ledStrip", TASK_STACK_SIZE,
                             (uint32_t *)&led_strip_delay, tskIDLE_PRIORITY,
                             &led_strip_task_handle, 0);
-
-    xTaskCreatePinnedToCore(irTask, "irTask", TASK_STACK_SIZE * 2,
-                            (uint32_t *)&ir_task_delay, configMAX_PRIORITIES - 1,
-                            &ir_task_handle, 0);
   }
   else
     Serial.printf("WS2812 init failed on GPIO %d. LED task disabled.\n", LEDS_PIN);
 
+  if (xTaskCreatePinnedToCore(irTask, "irTask", TASK_STACK_SIZE * 2,
+                              (uint32_t *)&ir_task_delay, configMAX_PRIORITIES - 1,
+                              &ir_task_handle, 0) != pdPASS)
+  {
+    ir_task_handle = nullptr;
+    Serial.println("IR task creation failed; remote control unavailable");
+  }
+
   // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
   Ultrasonic_Setup();
   PCA9685_Setup(); // Motor PCA9685 chip initializes
-  Track_Setup();   // Trace module initialization
+  if (xTaskCreate(taskEmergencyStop, "emergencyStop", TASK_STACK_SIZE, nullptr,
+                  configMAX_PRIORITIES - 1, &emergency_stop_task_handle) == pdPASS)
+  {
+    if (motorEmergencyStopLatched.load(std::memory_order_relaxed))
+      xTaskNotifyGive(emergency_stop_task_handle);
+  }
+  else
+  {
+    emergency_stop_task_handle = nullptr;
+    Serial.println("Emergency stop task creation failed; software stop unavailable");
+  }
+  Track_Setup(); // Trace module initialization
   Photosensitive_Setup();
-  photosensitive_init_value = Get_Photosensitive();
+  photosensitive_init_value = get_Photosensitive();
 
   Buzzer_Setup(); // Buzzer initialization function
   buzzer_alert_queue = xQueueCreate(BUZZER_ALERT_QUEUE_LENGTH, sizeof(BuzzerAlertRequest));
@@ -201,16 +216,60 @@ void setup()
   else
   {
     requestBuzzerAlert(1, 1);
-    WiFi_Setup_STA();
-    ssd_available = checkSSD();
-    delay(1000); // delay setup() to give the user time to overide to the IR mode
   }
+
+  WiFi_Setup_STA();
+  ssd_available = checkSSD();
+  ir_override_active.store(true);
 
   Serial.println("hello world");
 }
 
+void Request_Emergency_Stop(void)
+{
+  ir_override_active.store(true);
+  if (motorEmergencyStopLatched.exchange(true, std::memory_order_relaxed))
+    return;
+
+  if (emergency_stop_task_handle != nullptr)
+    xTaskNotifyGive(emergency_stop_task_handle);
+}
+
+bool Restore_After_Emergency_Stop(void)
+{
+  ir_override_active.store(true);
+
+  if (xMutex_IR == nullptr ||
+      xSemaphoreTake(xMutex_IR, portMAX_DELAY) != pdTRUE)
+  {
+    Serial.println("Emergency stop restore could not acquire IR mutex");
+    return false;
+  }
+
+  Motor_Move(0, 0, 0, 0); // why stop?
+  motorEmergencyStopLatched.store(false, std::memory_order_relaxed);
+  turn_signal_direction.store(TURN_SIGNAL_NONE);
+  ir_override_active.store(false);
+  xSemaphoreGive(xMutex_IR);
+  Serial.println("Emergency stop released; autonomous mode resumed");
+  return true;
+}
+
+void taskEmergencyStop(void *pvParameters)
+{
+  (void)pvParameters;
+  for (;;)
+  {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    Motor_Move(0, 0, 0, 0);
+    Serial.println("Emergency stop latched; IR remains active. Send the resume command to release.");
+  }
+}
+
 void loop()
 {
+  ClientConnected();
+
   if (ir_override_active.load())
   {
     vTaskDelay(pdMS_TO_TICKS(10));
@@ -296,6 +355,7 @@ void loop()
     }
     break;
   }
+  
   }
   photosensitiveADC = analogRead(PHOTOSENSITIVE_PIN); // Read the photosensitive resistance value
   delay(10);
@@ -526,7 +586,6 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   distances[READ_CENTER] = Get_Sonar(); // Center
   if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
     moveIfAutonomous(0, 0, 0, 0);
-  Serial.printf("center %f ", distances[READ_CENTER]);
 
   if (!setAutonomousServoAngles(150 + add_angle, true))
     return distances;
@@ -534,7 +593,6 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   distances[READ_LEFT] = Get_Sonar(); // Left
   if (distances[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
     moveIfAutonomous(0, 0, 0, 0);
-  Serial.printf("left %f ", distances[READ_LEFT]);
 
   if (!setAutonomousServoAngles(30 - add_angle) || ir_override_active.load())
     return distances;
@@ -542,7 +600,11 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   distances[READ_RIGHT] = Get_Sonar(); // Right
   if (distances[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
     moveIfAutonomous(0, 0, 0, 0);
+#ifdef TRACE
+  Serial.printf("left %f ", distances[READ_LEFT]);
+  Serial.printf("center %f ", distances[READ_CENTER]);
   Serial.printf("right %f \n", distances[READ_RIGHT]);
+#endif
 
   setAutonomousServoAngles(90);
   return distances;
@@ -621,20 +683,12 @@ void handleControl(unsigned long value)
 
   switch (value)
   {
+  case 0xffe21d:
+    Request_Emergency_Stop();
+    break;
   case 0xffa857: // Receive the number '>'
-    // Turn the wheel over to Autonomous mode
-    ir_override_active.store(true);
-    Serial.printf("Turn the wheel over to Autonomous mode\n");
-
-    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
-    {
-      Serial.println("IR stop command timed out waiting for IR mutex");
-      return;
-    }
-
-    Motor_Move(0, 0, 0, 0);
-    ir_override_active.store(false);
-    xSemaphoreGive(xMutex_IR);
+    Serial.println("IR resume command received");
+    Restore_After_Emergency_Stop();
     break;
   case 0xFF02FD: // Receive the number '+'
     ir_override_active.store(true);
@@ -786,6 +840,7 @@ void WiFi_Setup_STA(void)
     Serial.print("Connected successfully to router!");
     Serial.print("Connect your App to this IP Address: ");
     Serial.println(WiFi.localIP());
+    Serial.println("Command TCP server listening on port 4000");
   }
   else
   {
@@ -1105,7 +1160,7 @@ void performAutonomousTurn(int signal_direction,
 
 void photosensitive(void)
 {
-  if (Get_Photosensitive() < (photosensitive_init_value - photosensitive_sensitivity))
+  if (get_Photosensitive() < (photosensitive_init_value - photosensitive_sensitivity))
   {
     Serial.printf("left\n");
     // wheel(2,100);
@@ -1114,7 +1169,7 @@ void photosensitive(void)
     Motor_Move(0, 0, 0, 0);
   }
   // There is a light source on the right side of the car
-  else if (Get_Photosensitive() > (photosensitive_init_value + photosensitive_sensitivity))
+  else if (get_Photosensitive() > (photosensitive_init_value + photosensitive_sensitivity))
   {
     //    wheel(1,100);
     Serial.printf("right\n");
@@ -1138,5 +1193,136 @@ bool readDistancefromMySQL(std::array<float, 3> &mysql_distance)
     moveIfAutonomous(0, 0, 0, 0);
     return false;
   }
+  return true;
+}
+
+void ClientConnected()
+{
+  server_Cmd.begin();
+  WiFiClient client = server_Cmd.accept();
+  bool videoFlag = false;
+
+  if (client)
+  {
+    Serial.printf("Command client connected from: %s\n", client.remoteIP().toString().c_str());
+    while (client.connected())
+    {
+      if (client.available())
+      {
+        String command = client.readStringUntil('\n');
+        command.trim();
+        //  if (!(command.startsWith("CMD_POWER")))
+        //  {
+        Serial.print("Received Command: ");
+        Serial.println(command);
+        //   }
+
+        if (command.startsWith("CMD_VIDEO"))
+        {
+          int separatorIndex = command.indexOf('#');
+          if (separatorIndex > 0)
+          {
+            String param = command.substring(separatorIndex + 1);
+            videoFlag = (param.toInt() == 1);
+            if (videoFlag)
+              Serial.println("Video stream STARTED.");
+            else
+              Serial.println("Video stream STOPPED.");
+          }
+        }
+      }
+      delay(10);
+    }
+    client.stop();
+    Serial.println("Command client disconnected.");
+    videoFlag = false;
+  }
+}
+// Initialize camera
+bool cameraSetup(void)
+{
+  camera_config_t config;
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  config.pin_d0 = Y2_GPIO_NUM;
+  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;
+  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;
+  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;
+  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
+  config.pin_sccb_sda = SIOD_GPIO_NUM;
+  config.pin_sccb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 10000000;
+  config.frame_size = FRAMESIZE_HQVGA;
+  config.pixel_format = PIXFORMAT_JPEG; // for streaming
+  config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
+  config.fb_location = CAMERA_FB_IN_PSRAM;
+  config.jpeg_quality = 12;
+  config.fb_count = 1;
+
+  // camera init
+  esp_err_t err = esp_camera_init(&config);
+  if (err != ESP_OK)
+  {
+    if (err == ESP_ERR_NOT_SUPPORTED)
+    {
+      config.pixel_format = PIXFORMAT_RGB565;
+      err = esp_camera_init(&config);
+    }
+    if (err != ESP_OK)
+    {
+      Serial.printf("Camera init failed with error 0x%x\n", err);
+      return false;
+    }
+  }
+
+  sensor_t *s = esp_camera_sensor_get();
+  if (s == nullptr)
+  {
+    Serial.println("Camera initialized but sensor could not be accessed");
+    return false;
+  }
+  // drop down frame size for higher initial frame rate
+  uint16_t pid = s->id.PID;
+  if (pid == OV2640_PID)
+  {
+    s->set_hmirror(s, 1);
+    s->set_vflip(s, 1);
+  }
+  else if (pid == OV3660_PID)
+  {
+    s->set_hmirror(s, 1);
+    s->set_vflip(s, 0);
+  }
+  else if (pid == GC2145_PID)
+  {
+    s->set_hmirror(s, 0);
+    delay(500);
+    s->set_vflip(s, 1);
+  }
+  else if (pid == GC0308_PID)
+  {
+    s->set_hmirror(s, 0);
+    delay(500);
+    s->set_vflip(s, 1);
+  }
+  else
+  {
+    s->set_hmirror(s, 1);
+    s->set_vflip(s, 1);
+  }
+  s->set_brightness(s, 1); // Slightly increase brightness
+  s->set_saturation(s, 0); // Reduce saturation
+  s->set_ae_level(s, -3);  // Set exposure compensation level
+
+  Serial.println("Camera initialization complete!");
   return true;
 }

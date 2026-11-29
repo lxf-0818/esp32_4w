@@ -2,6 +2,7 @@
 #define _FREENOVE_4WD_CAR_H
 
 #include <Arduino.h>
+#include <atomic>
 #include <PCA9685.h>
 #define PCA9685_SERVO_SDA 13 // Define SDA pins
 #define PCA9685_SERVO_SCL 14 // Define SCL pins
@@ -28,6 +29,9 @@ void Servo_1_Angle(float angle);                                         // Set 
 void Servo_2_Angle(float angle);                                         // Set the rotation parameters of servo 2, and the parameters are 0-180 degrees
 void Servo_Sweep(int servo_id, int angle_start, int angle_end);          // Servo sweep function;
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed); // A function to control the car motor
+extern std::atomic<bool> motorEmergencyStopLatched;
+void Request_Emergency_Stop(void); // Trigger the latched motor stop from software
+bool Restore_After_Emergency_Stop(void); // Clear the stop latch and resume autonomous control
 void Motor_Turn_Left(int speed, unsigned long duration_ms);              // Pivot left; tune duration_ms for a 180-degree turn
 void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);      // Pivot left; tune duration_ms for a 180-degree turn
 
@@ -42,7 +46,7 @@ void Set_Battery_Coefficient(float coefficient); // Set the partial pressure coe
 
 ////////////////////Photosensitive drive area//////////////////////////////
 void Photosensitive_Setup(void); // Photosensitive initialization
-int Get_Photosensitive(void);    // Gets the photosensitive resistance value
+int get_Photosensitive(void);    // Gets the photosensitive resistance value
 
 /////////////////////Ultrasonic drive area/////////////////////////////////
 void Ultrasonic_Setup(void); // Ultrasonic initialization

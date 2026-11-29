@@ -51,10 +51,19 @@ void Track_Read(void)
 #define PIN_MOTOR_M4_IN2 11     // Define the negative pole of M4
 
 PCA9685 pca9685; // Instantiate a PCA9685 object
+std::atomic<bool> motorEmergencyStopLatched{false};
+static SemaphoreHandle_t motor_move_mutex = nullptr;
 
 // PCA9685 initialization
 void PCA9685_Setup(void)
 {
+  motor_move_mutex = xSemaphoreCreateMutex();
+  if (motor_move_mutex == nullptr)
+  {
+    Serial.println("Motor control mutex creation failed");
+    return;
+  }
+
   Wire.begin(PCA9685_SDA, PCA9685_SCL);
 
   Wire.beginTransmission(PCA9685_ADDRESS);
@@ -168,6 +177,16 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 {
+  if (motor_move_mutex == nullptr ||
+      xSemaphoreTake(motor_move_mutex, portMAX_DELAY) != pdTRUE)
+  {
+    Serial.println("Motor command could not acquire its mutex");
+    return;
+  }
+
+  if (motorEmergencyStopLatched.load(std::memory_order_relaxed))
+    m1_speed = m2_speed = m3_speed = m4_speed = 0;
+
   turnBreakLights.store(m1_speed == 0 && m2_speed == 0 &&
                         m3_speed == 0 && m4_speed == 0);
   m1_speed = MOTOR_1_DIRECTION * constrain(m1_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
@@ -219,6 +238,8 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN1, 0);
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN2, m4_speed);
   }
+
+  xSemaphoreGive(motor_move_mutex);
 }
 //
 // Example: Motor_Turn_Left(2000, 700); Adjust the duration to get a roughly 180° turn on your car and surface.
@@ -321,7 +342,7 @@ void Photosensitive_Setup(void)
 }
 
 // Gets the photosensitive resistance value
-int Get_Photosensitive(void)
+int get_Photosensitive(void)
 {
   int photosensitiveADC = analogRead(PHOTOSENSITIVE_PIN);
   return photosensitiveADC;
@@ -346,35 +367,40 @@ void Ultrasonic_Setup(void)
 float Get_Sonar(void)
 {
   constexpr uint32_t minimum_ping_interval_ms = 60;
-  constexpr uint8_t maximum_ping_attempts = 5;
   static uint32_t last_ping_ms = 0;
   static bool has_pinged = false;
 
-  unsigned long pingTime = 0;
-  for (uint8_t attempt = 0; attempt < maximum_ping_attempts && pingTime == 0; ++attempt)
+  if (has_pinged)
   {
-    if (has_pinged)
-    {
-      const uint32_t elapsed_ms = millis() - last_ping_ms;
-      if (elapsed_ms < minimum_ping_interval_ms)
-        delay(minimum_ping_interval_ms - elapsed_ms);
-    }
-
-    digitalWrite(PIN_SONIC_TRIG, LOW);
-    delayMicroseconds(2);
-    last_ping_ms = millis();
-    has_pinged = true;
-    digitalWrite(PIN_SONIC_TRIG, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(PIN_SONIC_TRIG, LOW);
-
-    pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
+    const uint32_t elapsed_ms = millis() - last_ping_ms;
+    if (elapsed_ms < minimum_ping_interval_ms)
+      delay(minimum_ping_interval_ms - elapsed_ms);
   }
+
+  digitalWrite(PIN_SONIC_TRIG, LOW);
+  delayMicroseconds(2);
+  last_ping_ms = millis();
+  has_pinged = true;
+  digitalWrite(PIN_SONIC_TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_SONIC_TRIG, LOW);
+
+  const unsigned long pingTime =
+      pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
 
   float distance;
   if (pingTime != 0)
     distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
   else
-    distance = MAX_DISTANCE;
+  {
+    Motor_Move(0, 0, 0, 0);
+    //  Request_Emergency_Stop();
+   // distance = MAX_DISTANCE;
+    distance = 10;
+    Serial.printf("!pingTime forced distance  %f\n", distance);
+
+   // delay(100);
+   // Restore_After_Emergency_Stop();
+  }
   return distance; // return the distance value
 }
