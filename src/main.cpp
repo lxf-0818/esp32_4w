@@ -43,6 +43,9 @@
 #define RECV_PIN 0 // Infrared receiving pin
 #define POST_DST
 #define USE_MYSQL_DISTANCE_STEERING 0
+#ifndef DISTANCE_API_KEY
+#define DISTANCE_API_KEY "foo"
+#endif
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
 #define LEDS_COUNT 12        // Define the count of WS2812
@@ -1109,8 +1112,15 @@ bool postDistanceReadings(const std::array<float, 3> &distances,
     return false;
   }
 
-  const char *url = "http://192.168.1.9/distance_new.php";
+  if (DISTANCE_API_KEY[0] == '\0')
+  {
+    Serial.println("Distance POST skipped: DISTANCE_API_KEY is not configured");
+    return false;
+  }
+
+  const char *url = "http://192.168.1.9/distance_api.php";
   JsonDocument payloadDocument;
+  payloadDocument["apikey"] = DISTANCE_API_KEY;
   payloadDocument["left"] = String(distances[READ_LEFT], 2).toFloat();
   payloadDocument["center"] = String(distances[READ_CENTER], 2).toFloat();
   payloadDocument["right"] = String(distances[READ_RIGHT], 2).toFloat();
@@ -1134,7 +1144,6 @@ bool postDistanceReadings(const std::array<float, 3> &distances,
     http.end();
     return false;
   }
-
   // Serial.printf("Distance POST succeeded: %s\n", http.getString().c_str());
   http.end();
   return true;

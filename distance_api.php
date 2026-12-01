@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+//   /var/log/nginx 
+
 header('Content-Type: application/json; charset=utf-8');
 
 function respond(int $status, array $body): void
@@ -15,6 +17,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     respond(405, ['error' => 'method_not_allowed']);
 }
 
+// $expectedApiKey = getenv('API_KEY');
+$expectedApiKey = "foo";
+if ($expectedApiKey === false || $expectedApiKey === '') {
+    error_log('Distance endpoint API key is not configured');
+    respond(500, ['error' => 'server_configuration_error']);
+}
+
 $requestBody = file_get_contents('php://input');
 if ($requestBody === false) {
     respond(400, ['error' => 'invalid_request_body']);
@@ -25,6 +34,11 @@ if (!is_array($input)) {
     respond(400, ['error' => 'invalid_json']);
 }
 
+if (!isset($input['apikey']) || !is_string($input['apikey']) ||
+    !hash_equals($expectedApiKey, $input['apikey'])) {
+    respond(401, ['error' => 'unauthorized']);
+}
+
 $distances = [];
 foreach (['left', 'center', 'right'] as $field) {
     if (!array_key_exists($field, $input) || !is_numeric($input[$field])) {
@@ -32,35 +46,37 @@ foreach (['left', 'center', 'right'] as $field) {
     }
 
     $distance = (float) $input[$field];
-    if (!is_finite($distance) || $distance < 0 || $distance > 300) {
-        respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
-    }
+  //  if (!is_finite($distance) || $distance < 0 || $distance > 300) {
+  //      respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
+  //  }
     $distances[$field] = $distance;
 }
 
-$extra = '';
-if (array_key_exists('extra', $input)) {
-    if (!is_string($input['extra'])) {
-        respond(400, ['error' => 'invalid_extra']);
-    }
-
-    $extra = $input['extra'];
+$extra = $input['extra'] ?? '';
+if (!is_string($extra)) {
+    respond(400, ['error' => 'invalid_extra']);
 }
 if (strlen($extra) > 255) {
     respond(400, ['error' => 'extra_too_long']);
 }
+$dbHost = "localhost";
+$dbName ="esp32_car";
+$dbUser = "example_esp_board";
+$dbPassword = "fullFat2021";
 
- $dbHost = getenv('DB_HOST') ?: '127.0.0.1';
- $dbName = getenv('DB_NAME');
- $dbUser = getenv('DB_USER');
- $dbPassword = getenv('DB_PASSWORD');
+//sudo vim /etc/php/7.4/fpm/pool.d/www.conf 
 
-// if ($dbName === false || $dbName === '' ||
-//     $dbUser === false || $dbUser === '' ||
-//     $dbPassword === false || $dbPassword === '') {
-//     error_log('Distance endpoint database environment is not configured');
-//     respond(500, ['error' => 'server_configuration_error']);
-// }
+//$dbHost = getenv('DB_HOST') ?: '127.0.0.1';
+//$dbName = getenv('DB_NAME');
+//$dbUser = getenv('DB_USER');
+//$dbPassword = getenv('DB_PASSWORD');
+
+if ($dbName === false || $dbName === '' ||
+    $dbUser === false || $dbUser === '' ||
+    $dbPassword === false || $dbPassword === '') {
+    error_log('Distance endpoint database environment is not configured');
+    respond(500, ['error' => 'server_configuration_error']);
+}
 
 try {
     $pdo = new PDO(
