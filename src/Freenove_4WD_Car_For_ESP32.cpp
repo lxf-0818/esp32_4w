@@ -89,17 +89,25 @@ void PCA9685_Setup(void)
 // Set the rotation parameters of servo 1, and the parameters are 0-180 degrees
 void Servo_1_Angle(float angle)
 {
+#if DISABLE_SERVOS
+  (void)angle;
+#else
   angle = constrain(angle, 0, 180);
   angle = map(angle, 0, 180, 102, 512);
   pca9685.setChannelPulseWidth(PCA9685_CHANNEL_0, int(angle));
+#endif
 }
 
 // Set the rotation parameters of servo 2, and the parameters are 0-180 degrees
 void Servo_2_Angle(float angle)
 {
+#if DISABLE_SERVOS
+  (void)angle;
+#else
   angle = constrain(angle, 0, 180);
   angle = map(angle, 0, 180, 102, 512);
   pca9685.setChannelPulseWidth(PCA9685_CHANNEL_1, int(angle));
+#endif
 }
 
 // Servo sweep function
@@ -139,7 +147,6 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
     }
   }
 }
-
 
 // Non-blocking timing gate: move the servos every SERVO_STEP_MS milliseconds.
 // const uint32_t now = millis();
@@ -194,6 +201,10 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
   m3_speed = MOTOR_3_DIRECTION * constrain(m3_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m4_speed = MOTOR_4_DIRECTION * constrain(m4_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
 
+#if DISABLE_MOTORS
+  m1_speed = m2_speed = m3_speed = m4_speed = 0;
+#endif
+
   if (m1_speed >= 0)
   {
     pca9685.setChannelPulseWidth(PIN_MOTOR_M1_IN1, m1_speed);
@@ -245,7 +256,7 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 // Example: Motor_Turn_Left(2000, 700); Adjust the duration to get a roughly 180° turn on your car and surface.
 
 // Pivot counterclockwise, then stop. Calibrate duration_ms for a 180-degree turn.
-void  Motor_Turn_Left(int speed, unsigned long duration_ms)
+void Motor_Turn_Left(int speed, unsigned long duration_ms)
 {
   const int turn_speed = constrain(speed, 0, MOTOR_SPEED_MAX);
   Serial.printf("turn left %d\n", speed);
@@ -394,13 +405,57 @@ float Get_Sonar(void)
   else
   {
     Motor_Move(0, 0, 0, 0);
-    //  Request_Emergency_Stop();
-   // distance = MAX_DISTANCE;
     distance = 10;
     Serial.printf("!pingTime forced distance  %f\n", distance);
-
-   // delay(100);
-   // Restore_After_Emergency_Stop();
   }
+  return distance; // return the distance value
+}
+// Obtain ultrasonic distance data
+float Get_Sonar_save(void)
+{
+  constexpr uint32_t minimum_ping_interval_ms = 60;
+  constexpr uint8_t maximum_ping_attempts = 5;
+  static uint32_t last_ping_ms = 0;
+  static bool has_pinged = false;
+
+  unsigned long pingTime = 0;
+  for (uint8_t attempt = 0; attempt < maximum_ping_attempts && pingTime == 0; ++attempt)
+  {
+    if (has_pinged)
+    {
+      const uint32_t elapsed_ms = millis() - last_ping_ms;
+      if (elapsed_ms < minimum_ping_interval_ms)
+        delay(minimum_ping_interval_ms - elapsed_ms);
+    }
+
+    digitalWrite(PIN_SONIC_TRIG, LOW);
+    delayMicroseconds(2);
+    last_ping_ms = millis();
+    has_pinged = true;
+    digitalWrite(PIN_SONIC_TRIG, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(PIN_SONIC_TRIG, LOW);
+
+    pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
+  }
+
+  float distance;
+  if (pingTime != 0)
+    distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
+  else
+  {
+    Motor_Move(0, 0, 0, 0);
+    distance = 10;
+    Serial.printf("!pingTime forced distance  %f\n", distance);
+  }
+
+  if (distance < OBSTACLE_DISTANCE_LOW )
+  {
+    Motor_Move(0, 0, 0, 0);
+    Serial.printf("emergency stop %f\n", distance);
+    return distance *= -1;
+  }
+
+
   return distance; // return the distance value
 }

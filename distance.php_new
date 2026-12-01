@@ -38,6 +38,18 @@ foreach (['left', 'center', 'right'] as $field) {
     $distances[$field] = $distance;
 }
 
+$extra = '';
+if (array_key_exists('extra', $input)) {
+    if (!is_string($input['extra'])) {
+        respond(400, ['error' => 'invalid_extra']);
+    }
+
+    $extra = $input['extra'];
+}
+if (strlen($extra) > 255) {
+    respond(400, ['error' => 'extra_too_long']);
+}
+
  $dbHost = getenv('DB_HOST') ?: '127.0.0.1';
  $dbName = getenv('DB_NAME');
  $dbUser = getenv('DB_USER');
@@ -62,13 +74,14 @@ try {
     );
 
     $statement = $pdo->prepare(
-        'INSERT INTO distance_readings (left_cm, center_cm, right_cm)
-         VALUES (:left_cm, :center_cm, :right_cm)'
+        'INSERT INTO distance_readings (left_cm, center_cm, right_cm, extra)
+         VALUES (:left_cm, :center_cm, :right_cm, :extra)'
     );
     $statement->execute([
         ':left_cm' => $distances['left'],
         ':center_cm' => $distances['center'],
         ':right_cm' => $distances['right'],
+        ':extra' => $extra,
     ]);
 
     respond(201, ['status' => 'saved', 'id' => (int) $pdo->lastInsertId()]);

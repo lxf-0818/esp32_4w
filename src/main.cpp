@@ -27,6 +27,7 @@
 #include <Arduino.h>
 #include <array>
 #include <atomic>
+#include <string>
 #include <Freenove_WS2812_Lib_for_ESP32.h>
 #include <Freenove_4WD_Car_For_ESP32.h>
 #include <Freenove_IR_Lib_for_ESP32.h>
@@ -40,8 +41,7 @@
 #include "camera_pins.h"
 
 #define RECV_PIN 0 // Infrared receiving pin
-
-// #define POST_DST
+#define POST_DST
 #define USE_MYSQL_DISTANCE_STEERING 0
 #define LED_STRIP_DELAY_MS 5
 #define TASK_STACK_SIZE 2048
@@ -110,6 +110,7 @@ struct BuzzerAlertRequest
   int beat;
   int rebeat;
 };
+float distance[3];
 int get_Photosensitive(void);
 void taskLedStrip(void *pvParameters);
 void taskBuzzer(void *pvParameters);
@@ -123,7 +124,8 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 bool setAutonomousServoAngles(float angle, bool set_second_servo = false);
 bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 void turn(int direction);
-bool postDistanceReadings(const std::array<float, 3> &distances);
+bool postDistanceReadings(const std::array<float, 3> &distances,
+                          std::string extra = "");
 String performHttpGet(const char *url);
 bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id);
 void runMysqlDistanceSteering();
@@ -133,6 +135,7 @@ int get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
 bool readDistancefromMySQL(std::array<float, 3> &distances);
 void ClientConnected();
+void get_distance_old(int car_mode);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -140,6 +143,7 @@ void WiFi_Setup_STA(void);
 void photosensitive();
 void flashSSD(const std::array<float, 3> &distance);
 bool checkSSD();
+float Get_Sonar_save(void);
 
 HTTPClient http;
 WiFiServer server_Cmd(4000);
@@ -265,16 +269,75 @@ void taskEmergencyStop(void *pvParameters)
     Serial.println("Emergency stop latched; IR remains active. Send the resume command to release.");
   }
 }
-
 void loop()
 {
-  ClientConnected();
+  std::string msg;
 
   if (ir_override_active.load())
   {
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
+  get_distance_old(1);
+  Serial.printf("1 %f %f %f\n", distance[0], distance[1], distance[2]);
+  if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
+  {
+    if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
+    {
+      Motor_Move(-1000, -1000, 2000, 2000);
+      msg = "1:obstacle on the right";
+    }
+    else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
+    {
+      Motor_Move(2000, 2000, -1000, -1000);
+      msg = "1:obstacle on the left";
+    }
+    else // There are no obstacles around
+    {
+      Motor_Move(1000, 1000, 1000, 1000);
+      msg = "1:clear";
+    }
+    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+
+    delay(20);
+  }
+
+  else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
+  {
+    Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
+    get_distance_old(2);
+
+    Serial.printf("2 %f %f %f\n", distance[0], distance[1], distance[2]);
+
+    if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
+    {
+      Motor_Move(-1000, -1000, -1000, -1000);
+      msg = "2:too close to the obstacle";
+    }
+    else if (distance[0] < distance[2]) // There is also an obstacle on the left
+    {
+      Motor_Move(2000, 2000, -2000, -2000);
+      msg = "2:obstacle on the left";
+    }
+    else if (distance[0] > distance[2]) // There is also an obstacle on the right
+    {
+      Motor_Move(-2000, -2000, 2000, 2000);
+      msg = "2:obstacle on the right";
+    }
+    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}},msg);
+    delay(200);
+  }
+}
+void loop_save()
+{
+  //  ClientConnected();
+
+  if (ir_override_active.load())
+  {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return;
+  }
+
 #if USE_MYSQL_DISTANCE_STEERING
   runMysqlDistanceSteering();
   vTaskDelay(pdMS_TO_TICKS(10));
@@ -355,7 +418,6 @@ void loop()
     }
     break;
   }
-  
   }
   photosensitiveADC = analogRead(PHOTOSENSITIVE_PIN); // Read the photosensitive resistance value
   delay(10);
@@ -562,44 +624,70 @@ std::array<float, 3> Servo_Sweep()
 }
 
 /**
- * @brief Measures sonar distances at the center, left, and right positions.
+ * @brief Reads sonar three times and returns the minimum distance.
+ *
+ * Stops the autonomous motors as soon as a reading is below stop_distance.
+ *
+ * @param stop_distance Distance in centimeters that triggers a motor stop.
+ * @return The minimum of the three sonar readings, in centimeters.
+ */
+static float get_minimum_sonar(float stop_distance)
+{
+  std::array<float, 3> readings{};
+  float minimum = 0;
+  bool first_reading = true;
+  bool stop_applied = false;
+  for (float &reading : readings)
+  {
+    reading = Get_Sonar_save();
+    if (!stop_applied && reading < stop_distance)
+      stop_applied = moveIfAutonomous(0, 0, 0, 0);
+
+    if (first_reading || reading < minimum)
+    {
+      minimum = reading;
+      first_reading = false;
+    }
+  }
+  return minimum;
+}
+
+/**
+ * @brief Measures minimum sonar distances at the center, left, and right positions.
  *
  * @param angle_offset_mode Uses no angle offset when set to 1; otherwise,
  *                          adds 30 degrees to the left position and subtracts
  *                          30 degrees from the right position.
- * @return Distances in centimeters, indexed by READ_LEFT, READ_CENTER, and
- *         READ_RIGHT. The array may be partially filled if autonomous
- *         movement is interrupted.
+ * @return The minimum of three sonar readings in centimeters at each position,
+ *         indexed by READ_LEFT, READ_CENTER, and READ_RIGHT. The array may be
+ *         partially filled if autonomous movement is interrupted.
  */
 std::array<float, 3> get_distance(int angle_offset_mode)
 {
   const int add_angle = (angle_offset_mode == 1) ? 0 : 30;
   std::array<float, 3> distances = {};
-  // testing
-  //  distances[0] = 1; // Left
-  //  distances[1] = 2; // Center
-  //  distances[2] = 3; // Right
 
   if (!setAutonomousServoAngles(90) || ir_override_active.load())
     return distances;
-  delay(200);
-  distances[READ_CENTER] = Get_Sonar(); // Center
+
+  distances[READ_CENTER] = get_minimum_sonar(OBSTACLE_DISTANCE); // Center
   if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
     moveIfAutonomous(0, 0, 0, 0);
 
   if (!setAutonomousServoAngles(150 + add_angle, true))
     return distances;
-  delay(200);
-  distances[READ_LEFT] = Get_Sonar(); // Left
+  delay(400);
+  distances[READ_LEFT] = get_minimum_sonar(OBSTACLE_DISTANCE_LOW); // Left
   if (distances[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
     moveIfAutonomous(0, 0, 0, 0);
 
   if (!setAutonomousServoAngles(30 - add_angle) || ir_override_active.load())
     return distances;
-  delay(200);
-  distances[READ_RIGHT] = Get_Sonar(); // Right
-  if (distances[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
+  delay(400);
+  distances[READ_RIGHT] = get_minimum_sonar(OBSTACLE_DISTANCE_LOW); // Right
+  if (distances[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)
     moveIfAutonomous(0, 0, 0, 0);
+#define TRACE
 #ifdef TRACE
   Serial.printf("left %f ", distances[READ_LEFT]);
   Serial.printf("center %f ", distances[READ_CENTER]);
@@ -609,7 +697,28 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   setAutonomousServoAngles(90);
   return distances;
 }
+// Get distance values for different angles
+void get_distance_old(int car_mode)
+{
+  int add_angle = 30;
+  if (car_mode == 1)
+    add_angle = 0;
+  else
+    add_angle = 30;
 
+  Servo_2_Angle(90);
+  Servo_1_Angle(120 + add_angle);
+  delay(100);
+  distance[0] = Get_Sonar_save(); // Get the data on the left
+
+  Servo_1_Angle(90);
+  delay(100);
+  distance[1] = Get_Sonar_save(); // Get the data in the middle
+
+  Servo_1_Angle(60 - add_angle);
+  delay(100);
+  distance[2] = Get_Sonar_save(); // Get the data on the right
+}
 /**
  * @brief Sets servo angles unless manual IR control has taken over.
  *
@@ -677,7 +786,26 @@ bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 void handleControl(unsigned long value)
 {
 
-  constexpr int MOTOR_SPEED = 1000;
+  constexpr int IR_MOTOR_SPEED_MIN = 0;
+  constexpr int IR_MOTOR_SPEED_STEP = 25;
+  constexpr unsigned long NEC_REPEAT_CODE = 0xffffffff;
+  constexpr unsigned long SERVO_2_BUTTON_CODE = 0xff10ef;
+  static int ir_motor_speed = 1000;
+  static bool servo2_button_held = false;
+  static int servo2_angle = 100;
+
+  if (value != NEC_REPEAT_CODE) // servo2_button_held = value == SERVO_2_BUTTON_CODE;
+  {
+    if (value == SERVO_2_BUTTON_CODE)
+    {
+      servo2_button_held = true;
+    }
+    else
+    {
+      servo2_button_held = false;
+    }
+  }
+
   // Handle the commands
   Serial.printf("IR Code:  %#x\r\n", value);
 
@@ -699,7 +827,7 @@ void handleControl(unsigned long value)
       Serial.println("IR move command timed out waiting for IR mutex");
       return;
     }
-    Motor_Move(MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED); // Go forward
+    Motor_Move(ir_motor_speed, ir_motor_speed, ir_motor_speed, ir_motor_speed); // Go forward
     delay(100);
     Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
@@ -713,7 +841,7 @@ void handleControl(unsigned long value)
       Serial.println("IR backup command timed out waiting for IR mutex");
       return;
     }
-    Motor_Move(-MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED); // Back up
+    Motor_Move(-ir_motor_speed, -ir_motor_speed, -ir_motor_speed, -ir_motor_speed); // Back up
     delay(100);
     Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
@@ -748,14 +876,23 @@ void handleControl(unsigned long value)
   case 0xffa25d: // // Receive the number "power" reboot
     ESP.restart();
     break;
-  case 0xff10ef: // Receive the number 4
+  case 0xff7a85: // Decrease IR motor speed.
+    ir_override_active.store(true);
+    ir_motor_speed = ir_motor_speed > IR_MOTOR_SPEED_MIN + IR_MOTOR_SPEED_STEP
+                         ? ir_motor_speed - IR_MOTOR_SPEED_STEP
+                         : IR_MOTOR_SPEED_MIN;
+    Serial.printf("IR motor speed decreased to %d\n", ir_motor_speed);
+    break;
+  case SERVO_2_BUTTON_CODE: // Receive the number 4
     ir_override_active.store(true);
     if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
       Serial.println("IR Mutex timed out waiting for IR mutex");
+      servo2_button_held = false;
       return;
     }
-    Servo_2_Angle(90);
+    servo2_angle = 100;
+    Servo_2_Angle(servo2_angle);
     Serial.println("setting servo 2 degress pointing level");
     xSemaphoreGive(xMutex_IR);
     break;
@@ -781,7 +918,20 @@ void handleControl(unsigned long value)
     photosensitive();
     break;
     //
-  case 0xffffffff: // NEC repeat frame; keep the current manual command.
+  case NEC_REPEAT_CODE: // NEC repeat frame while an IR button is held.
+    if (servo2_button_held)
+    {
+      ir_override_active.store(true);
+      if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+      {
+        Serial.println("IR servo 2 timed out waiting for IR mutex");
+        break;
+      }
+      servo2_angle = constrain(servo2_angle + 5, 0, 180);
+      Servo_2_Angle(servo2_angle);
+      Serial.printf("setting servo 2 angle to %d degrees\n", servo2_angle);
+      xSemaphoreGive(xMutex_IR);
+    }
     break;
   default:
     break;
@@ -950,7 +1100,8 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
   return true;
 }
 
-bool postDistanceReadings(const std::array<float, 3> &distances)
+bool postDistanceReadings(const std::array<float, 3> &distances,
+                          std::string extra)
 {
   if (WiFi.status() != WL_CONNECTED)
   {
@@ -958,10 +1109,14 @@ bool postDistanceReadings(const std::array<float, 3> &distances)
     return false;
   }
 
-  const char *url = "http://192.168.1.9/distance.php";
-  String payload = "{\"left\":" + String(distances[READ_LEFT], 2) +
-                   ",\"center\":" + String(distances[READ_CENTER], 2) +
-                   ",\"right\":" + String(distances[READ_RIGHT], 2) + "}";
+  const char *url = "http://192.168.1.9/distance_new.php";
+  JsonDocument payloadDocument;
+  payloadDocument["left"] = String(distances[READ_LEFT], 2).toFloat();
+  payloadDocument["center"] = String(distances[READ_CENTER], 2).toFloat();
+  payloadDocument["right"] = String(distances[READ_RIGHT], 2).toFloat();
+  payloadDocument["extra"] = extra.c_str();
+  String payload;
+  serializeJson(payloadDocument, payload);
 
   if (!http.begin(url))
   {
@@ -980,7 +1135,7 @@ bool postDistanceReadings(const std::array<float, 3> &distances)
     return false;
   }
 
-  Serial.printf("Distance POST succeeded: %s\n", http.getString().c_str());
+  // Serial.printf("Distance POST succeeded: %s\n", http.getString().c_str());
   http.end();
   return true;
 }

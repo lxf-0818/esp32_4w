@@ -15,6 +15,15 @@
 #define MOTOR_2_DIRECTION 1  // If the direction is reversed, change 1 to -1
 #define MOTOR_3_DIRECTION -1 // If the direction is reversed, change 1 to -1
 #define MOTOR_4_DIRECTION -1 // If the direction is reversed, change 1 to -1
+//lxf
+#ifndef DISABLE_MOTORS
+#define DISABLE_MOTORS 0
+#endif
+
+#ifndef DISABLE_SERVOS
+#define DISABLE_SERVOS 0
+#endif
+
 #define OBSTACLE_DISTANCE 40
 #define OBSTACLE_DISTANCE_LOW 25
 #define READ_LEFT 0
@@ -30,10 +39,10 @@ void Servo_2_Angle(float angle);                                         // Set 
 void Servo_Sweep(int servo_id, int angle_start, int angle_end);          // Servo sweep function;
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed); // A function to control the car motor
 extern std::atomic<bool> motorEmergencyStopLatched;
-void Request_Emergency_Stop(void); // Trigger the latched motor stop from software
-bool Restore_After_Emergency_Stop(void); // Clear the stop latch and resume autonomous control
-void Motor_Turn_Left(int speed, unsigned long duration_ms);              // Pivot left; tune duration_ms for a 180-degree turn
-void Motor_Turn_Around_Right(int speed, unsigned long duration_ms);      // Pivot left; tune duration_ms for a 180-degree turn
+void Request_Emergency_Stop(void);                                  // Trigger the latched motor stop from software
+bool Restore_After_Emergency_Stop(void);                            // Clear the stop latch and resume autonomous control
+void Motor_Turn_Left(int speed, unsigned long duration_ms);         // Pivot left; tune duration_ms for a 180-degree turn
+void Motor_Turn_Around_Right(int speed, unsigned long duration_ms); // Pivot left; tune duration_ms for a 180-degree turn
 
 //////////////////////Buzzer drive area////////////////////////////////////
 void Buzzer_Setup(void);                 // Buzzer initialization
