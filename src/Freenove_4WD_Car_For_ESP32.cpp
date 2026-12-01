@@ -375,43 +375,7 @@ void Ultrasonic_Setup(void)
 }
 
 // Obtain ultrasonic distance data
-float Get_Sonar(void)
-{
-  constexpr uint32_t minimum_ping_interval_ms = 60;
-  static uint32_t last_ping_ms = 0;
-  static bool has_pinged = false;
-
-  if (has_pinged)
-  {
-    const uint32_t elapsed_ms = millis() - last_ping_ms;
-    if (elapsed_ms < minimum_ping_interval_ms)
-      delay(minimum_ping_interval_ms - elapsed_ms);
-  }
-
-  digitalWrite(PIN_SONIC_TRIG, LOW);
-  delayMicroseconds(2);
-  last_ping_ms = millis();
-  has_pinged = true;
-  digitalWrite(PIN_SONIC_TRIG, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(PIN_SONIC_TRIG, LOW);
-
-  const unsigned long pingTime =
-      pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
-
-  float distance;
-  if (pingTime != 0)
-    distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
-  else
-  {
-    Motor_Move(0, 0, 0, 0);
-    distance = 10;
-    Serial.printf("!pingTime forced distance  %f\n", distance);
-  }
-  return distance; // return the distance value
-}
-// Obtain ultrasonic distance data
-float Get_Sonar_save(void)
+float get_Sonar(void)
 {
   constexpr uint32_t minimum_ping_interval_ms = 60;
   constexpr uint8_t maximum_ping_attempts = 5;

@@ -138,7 +138,7 @@ int get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
 bool readDistancefromMySQL(std::array<float, 3> &distances);
 void ClientConnected();
-void get_distance_old(int car_mode);
+void get_distance_original(int car_mode);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -146,7 +146,7 @@ void WiFi_Setup_STA(void);
 void photosensitive();
 void flashSSD(const std::array<float, 3> &distance);
 bool checkSSD();
-float Get_Sonar_save(void);
+float get_Sonar(void);
 
 HTTPClient http;
 WiFiServer server_Cmd(4000);
@@ -276,13 +276,18 @@ void loop()
 {
   std::string msg;
 
+  #if USE_MYSQL_DISTANCE_STEERING
+  runMysqlDistanceSteering();
+  vTaskDelay(pdMS_TO_TICKS(10));
+  return;
+#endif
+
   if (ir_override_active.load())
   {
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
-  get_distance_old(1);
-  Serial.printf("1 %f %f %f\n", distance[0], distance[1], distance[2]);
+  get_distance_original(1);
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
@@ -297,7 +302,8 @@ void loop()
     }
     else // There are no obstacles around
     {
-      Motor_Move(1000, 1000, 1000, 1000);
+      moveIfAutonomous(2000, 2000, 2000, 2000);
+     // Motor_Move(1000, 1000, 1000, 1000);
       msg = "1:clear";
     }
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
@@ -308,12 +314,10 @@ void loop()
   else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
   {
     Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
-    get_distance_old(2);
-
-    Serial.printf("2 %f %f %f\n", distance[0], distance[1], distance[2]);
-
+    get_distance_original(2);
     if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
+      requestBuzzerAlert(1, 1);
       Motor_Move(-1000, -1000, -1000, -1000);
       msg = "2:too close to the obstacle";
     }
@@ -642,7 +646,7 @@ static float get_minimum_sonar(float stop_distance)
   bool stop_applied = false;
   for (float &reading : readings)
   {
-    reading = Get_Sonar_save();
+    reading = get_Sonar();
     if (!stop_applied && reading < stop_distance)
       stop_applied = moveIfAutonomous(0, 0, 0, 0);
 
@@ -701,7 +705,7 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   return distances;
 }
 // Get distance values for different angles
-void get_distance_old(int car_mode)
+void get_distance_original(int car_mode)
 {
   int add_angle = 30;
   if (car_mode == 1)
@@ -712,15 +716,15 @@ void get_distance_old(int car_mode)
   Servo_2_Angle(90);
   Servo_1_Angle(120 + add_angle);
   delay(100);
-  distance[0] = Get_Sonar_save(); // Get the data on the left
+  distance[0] = get_Sonar(); // Get the data on the left
 
   Servo_1_Angle(90);
   delay(100);
-  distance[1] = Get_Sonar_save(); // Get the data in the middle
+  distance[1] = get_Sonar(); // Get the data in the middle
 
   Servo_1_Angle(60 - add_angle);
   delay(100);
-  distance[2] = Get_Sonar_save(); // Get the data on the right
+  distance[2] = get_Sonar(); // Get the data on the right
 }
 /**
  * @brief Sets servo angles unless manual IR control has taken over.
