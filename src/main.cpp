@@ -275,18 +275,19 @@ void taskEmergencyStop(void *pvParameters)
 void loop()
 {
   std::string msg;
-
-  #if USE_MYSQL_DISTANCE_STEERING
-  runMysqlDistanceSteering();
-  vTaskDelay(pdMS_TO_TICKS(10));
-  return;
-#endif
-
   if (ir_override_active.load())
   {
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
+
+#if USE_MYSQL_DISTANCE_STEERING
+  runMysqlDistanceSteering();
+  vTaskDelay(pdMS_TO_TICKS(10));
+  return;
+#endif
+
+  
   get_distance_original(1);
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
@@ -302,8 +303,8 @@ void loop()
     }
     else // There are no obstacles around
     {
-      moveIfAutonomous(2000, 2000, 2000, 2000);
-     // Motor_Move(1000, 1000, 1000, 1000);
+     // moveIfAutonomous(2000, 2000, 2000, 2000);
+       Motor_Move(1000, 1000, 1000, 1000);
       msg = "1:clear";
     }
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
@@ -331,7 +332,7 @@ void loop()
       Motor_Move(-2000, -2000, 2000, 2000);
       msg = "2:obstacle on the right";
     }
-    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}},msg);
+    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
     delay(200);
   }
 }
@@ -1191,44 +1192,52 @@ String performHttpGet(const char *url)
 void applyDistanceSteering(const std::array<float, 3> &distance)
 {
   Serial.printf("applyDst l:%f c:%f r%f \n", distance[0], distance[1], distance[2]);
-  if (distance[READ_CENTER] > OBSTACLE_DISTANCE)
+  get_distance_original(1);
+  if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
-    if (distance[READ_RIGHT] < OBSTACLE_DISTANCE_LOW)
+    if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
     {
-      turn_signal_direction.store(TURN_SIGNAL_LEFT);
-      moveIfAutonomous(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      Motor_Move(-1000, -1000, 2000, 2000);
+   //   msg = "1:obstacle on the right";
     }
-    else if (distance[READ_LEFT] < OBSTACLE_DISTANCE_LOW)
+    else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
     {
-      turn_signal_direction.store(TURN_SIGNAL_RIGHT);
-      moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      Motor_Move(2000, 2000, -1000, -1000);
+    //  msg = "1:obstacle on the left";
     }
-    else
+    else // There are no obstacles around
     {
-      moveIfAutonomous(DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED, DRIVE_SPEED);
+      moveIfAutonomous(2000, 2000, 2000, 2000);
+      // Motor_Move(1000, 1000, 1000, 1000);
+     // msg = "1:clear";
     }
+    //postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+
+    delay(20);
   }
-  else
+
+  else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
   {
-    moveIfAutonomous(0, 0, 0, 0); // stop to judge
-    if (distance[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
+    Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
+    get_distance_original(2);
+    if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
-      moveIfAutonomous(-DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED, -DRIVE_SPEED);
+      requestBuzzerAlert(1, 1);
+      Motor_Move(-1000, -1000, -1000, -1000);
+    //  msg = "2:too close to the obstacle";
     }
-    else if (distance[READ_LEFT] < distance[READ_RIGHT])
+    else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
-      turn_signal_direction.store(TURN_SIGNAL_RIGHT);
-      moveIfAutonomous(MOTOR_SPEED, MOTOR_SPEED, -MOTOR_SPEED, -MOTOR_SPEED);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      Motor_Move(2000, 2000, -2000, -2000);
+    //  msg = "2:obstacle on the left";
     }
-    else
+    else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
-      turn_signal_direction.store(TURN_SIGNAL_LEFT);
-      moveIfAutonomous(-MOTOR_SPEED, -MOTOR_SPEED, MOTOR_SPEED, MOTOR_SPEED);
-      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      Motor_Move(-2000, -2000, 2000, 2000);
+    //  msg = "2:obstacle on the right";
     }
+   // postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+    delay(200);
   }
 }
 /**
