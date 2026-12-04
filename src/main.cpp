@@ -15,7 +15,8 @@
  *
  * @tasks
  * - Main loop: Scans for obstacles and controls the motors.
- * - ledStrip: Updates the WS2812 status animation.
+ * - ledStrip: Blinks all WS2812 LEDs red during IR override; otherwise shows
+ *   turn signals, brake lights, or the default rainbow animation.
  * - irTask: Polls the IR receiver and handles remote commands.
  * - buzzer: Plays queued buzzer alerts.
  *
@@ -104,6 +105,7 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 // tasks without needing a mutex just to access the flag.
 std::atomic<bool> ir_override_active{false};
 std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
+std::atomic<int> ir_motor_speed{1000};
 
 /**
  * @brief Describes a buzzer pattern queued for the buzzer task.
@@ -166,6 +168,7 @@ int photosensitive_sensitivity = 100; // Set the sensitivity of the photosensiti
 void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
+  pinMode(LED_BUILTIN, OUTPUT);
 
   xMutex_IR = xSemaphoreCreateMutex();
   if (xMutex_IR == NULL)
@@ -253,7 +256,7 @@ bool Restore_After_Emergency_Stop(void)
     return false;
   }
 
-  Motor_Move(0, 0, 0, 0); // why stop?
+  Motor_Move(0, 0, 0, 0);
   motorEmergencyStopLatched.store(false, std::memory_order_relaxed);
   turn_signal_direction.store(TURN_SIGNAL_NONE);
   ir_override_active.store(false);
@@ -287,24 +290,25 @@ void loop()
   return;
 #endif
 
-  
+  const int motor_speed = ir_motor_speed.load();
+  //  Serial.printf("motor_speed %d\n", motor_speed);
+
   get_distance_original(1);
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
     {
-      Motor_Move(-1000, -1000, 2000, 2000);
+      Motor_Move(-motor_speed, -motor_speed, 2 * motor_speed, 2 * motor_speed);
       msg = "1:obstacle on the right";
     }
     else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
     {
-      Motor_Move(2000, 2000, -1000, -1000);
+      Motor_Move(2 * motor_speed, 2 * motor_speed, -motor_speed, -motor_speed);
       msg = "1:obstacle on the left";
     }
     else // There are no obstacles around
     {
-     // moveIfAutonomous(2000, 2000, 2000, 2000);
-       Motor_Move(1000, 1000, 1000, 1000);
+      Motor_Move(motor_speed, motor_speed, motor_speed, motor_speed);
       msg = "1:clear";
     }
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
@@ -319,17 +323,19 @@ void loop()
     if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
       requestBuzzerAlert(1, 1);
-      Motor_Move(-1000, -1000, -1000, -1000);
+      Motor_Move(-motor_speed, -motor_speed, -motor_speed, -motor_speed);
       msg = "2:too close to the obstacle";
     }
     else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
-      Motor_Move(2000, 2000, -2000, -2000);
+      Motor_Move(2 * motor_speed, 2 * motor_speed,
+                 -2 * motor_speed, -2 * motor_speed);
       msg = "2:obstacle on the left";
     }
     else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
-      Motor_Move(-2000, -2000, 2000, 2000);
+      Motor_Move(-2 * motor_speed, -2 * motor_speed,
+                 2 * motor_speed, 2 * motor_speed);
       msg = "2:obstacle on the right";
     }
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
@@ -435,8 +441,9 @@ void loop_save()
 /**
  * @brief Runs the WS2812 status-light animation task.
  *
- * Displays turn-signal blinking, the red IR-override indicator, red brake
- * lights on the rear LEDs, or the default rainbow animation.
+ * Blinks all LEDs red during IR override, taking priority over turn signals.
+ * Otherwise, displays turn signals, red brake lights on the rear LEDs, or the
+ * default rainbow animation.
  *
  * @param pvParameters Pointer to the LED task delay in milliseconds.
  */
@@ -447,34 +454,39 @@ void taskLedStrip(void *pvParameters)
   strip.setBrightness(10); // Set the brightness of WS2812
   uint8_t j = 0;
   bool was_override_active = false;
-  bool was_turn_signal_active = false;
+  bool was_override_blink_on = false;
 
   for (;;)
   {
     const bool override_active = ir_override_active.load();
     const int turn_direction = turn_signal_direction.load();
-    if (turn_direction == TURN_SIGNAL_LEFT || turn_direction == TURN_SIGNAL_RIGHT)
+    if (override_active)
+    {
+      const bool blink_on = (millis() / TURN_SIGNAL_BLINK_MS) % 2 == 0;
+      const uint32_t color = blink_on ? 0xFF0000 : 0;
+      for (int i = 0; i < LEDS_COUNT; i++)
+        strip.setLedColorData(i, color);
+
+      if (!was_override_active || blink_on != was_override_blink_on)
+        strip.show();
+      was_override_blink_on = blink_on;
+    }
+    else if (turn_direction == TURN_SIGNAL_LEFT || turn_direction == TURN_SIGNAL_RIGHT)
     {
       const bool blink_on = (millis() / TURN_SIGNAL_BLINK_MS) % 2 == 0;
       const bool brake_lights_active = turnBreakLights.load();
       for (int i = 0; i < LEDS_COUNT; i++)
       {
         // For left signal, LEDs 0-2 and 9-11 blink; for right, LEDs 3-8 blink.
-        const bool in_range = (turn_direction == TURN_SIGNAL_LEFT) ? (i < 3 || i >= 9) : (i >= 3 && i < 9);
+        const bool in_range = (turn_direction == TURN_SIGNAL_LEFT)
+                                  ? (i < 3 || i >= 9)
+                                  : (i >= 3 && i < 9);
         const uint32_t color = brake_lights_active && i >= 6
                                    ? 0xFF0000
                                    : (in_range && blink_on ? 0xFF8000 : 0);
         strip.setLedColorData(i, color);
       }
       strip.show();
-    }
-    else if (override_active)
-    {
-      for (int i = 0; i < LEDS_COUNT; i++)
-        strip.setLedColorData(i, 0xFF0000);
-
-      if (!was_override_active || was_turn_signal_active)
-        strip.show();
     }
     else
     {
@@ -492,7 +504,6 @@ void taskLedStrip(void *pvParameters)
     }
 
     was_override_active = override_active;
-    was_turn_signal_active = turn_direction != TURN_SIGNAL_NONE;
     vTaskDelay(xDelay);
   }
 }
@@ -795,11 +806,11 @@ void handleControl(unsigned long value)
 {
 
   constexpr int IR_MOTOR_SPEED_MIN = 0;
-  constexpr int IR_MOTOR_SPEED_STEP = 25;
+  constexpr int IR_MOTOR_SPEED_STEP = 100;
   constexpr unsigned long NEC_REPEAT_CODE = 0xffffffff;
   constexpr unsigned long SERVO_2_BUTTON_CODE = 0xff10ef;
-  static int ir_motor_speed = 1000;
   static bool servo2_button_held = false;
+  static bool speed_button_held = false;
   static int servo2_angle = 100;
 
   if (value != NEC_REPEAT_CODE) // servo2_button_held = value == SERVO_2_BUTTON_CODE;
@@ -835,7 +846,10 @@ void handleControl(unsigned long value)
       Serial.println("IR move command timed out waiting for IR mutex");
       return;
     }
-    Motor_Move(ir_motor_speed, ir_motor_speed, ir_motor_speed, ir_motor_speed); // Go forward
+    {
+      const int motor_speed = ir_motor_speed.load();
+      Motor_Move(motor_speed, motor_speed, motor_speed, motor_speed); // Go forward
+    }
     delay(100);
     Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
@@ -849,7 +863,10 @@ void handleControl(unsigned long value)
       Serial.println("IR backup command timed out waiting for IR mutex");
       return;
     }
-    Motor_Move(-ir_motor_speed, -ir_motor_speed, -ir_motor_speed, -ir_motor_speed); // Back up
+    {
+      const int motor_speed = ir_motor_speed.load();
+      Motor_Move(-motor_speed, -motor_speed, -motor_speed, -motor_speed); // Back up
+    }
     delay(100);
     Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
@@ -884,13 +901,25 @@ void handleControl(unsigned long value)
   case 0xffa25d: // // Receive the number "power" reboot
     ESP.restart();
     break;
-  case 0xff7a85: // Decrease IR motor speed.
-    ir_override_active.store(true);
-    ir_motor_speed = ir_motor_speed > IR_MOTOR_SPEED_MIN + IR_MOTOR_SPEED_STEP
-                         ? ir_motor_speed - IR_MOTOR_SPEED_STEP
-                         : IR_MOTOR_SPEED_MIN;
-    Serial.printf("IR motor speed decreased to %d\n", ir_motor_speed);
+  case 0xff18e7: // Restore IR motor speed to its initial value.
+    ir_motor_speed.store(1000);
+    Serial.println("IR motor speed reset to 1000"); // number 2
     break;
+
+  case 0xff7a85: // Decrease IR motor speed. number 3
+  {
+    // The braces create a local scope for current_speed and reduced_speed.
+    // In C++, case labels share the switch scope, so without the braces, declaring
+    // variables in one case can cause errors when control jumps to another case or when names conflict.
+    const int current_speed = ir_motor_speed.load();
+    const int reduced_speed =
+        current_speed > IR_MOTOR_SPEED_MIN + IR_MOTOR_SPEED_STEP
+            ? current_speed - IR_MOTOR_SPEED_STEP
+            : IR_MOTOR_SPEED_MIN;
+    ir_motor_speed.store(reduced_speed);
+    Serial.printf("IR motor speed decreased to %d\n", reduced_speed);
+  }
+  break;
   case SERVO_2_BUTTON_CODE: // Receive the number 4
     ir_override_active.store(true);
     if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
@@ -1198,20 +1227,20 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
     if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
     {
       Motor_Move(-1000, -1000, 2000, 2000);
-   //   msg = "1:obstacle on the right";
+      //   msg = "1:obstacle on the right";
     }
     else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
     {
       Motor_Move(2000, 2000, -1000, -1000);
-    //  msg = "1:obstacle on the left";
+      //  msg = "1:obstacle on the left";
     }
     else // There are no obstacles around
     {
       moveIfAutonomous(2000, 2000, 2000, 2000);
       // Motor_Move(1000, 1000, 1000, 1000);
-     // msg = "1:clear";
+      // msg = "1:clear";
     }
-    //postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+    // postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
 
     delay(20);
   }
@@ -1224,19 +1253,19 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
     {
       requestBuzzerAlert(1, 1);
       Motor_Move(-1000, -1000, -1000, -1000);
-    //  msg = "2:too close to the obstacle";
+      //  msg = "2:too close to the obstacle";
     }
     else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
       Motor_Move(2000, 2000, -2000, -2000);
-    //  msg = "2:obstacle on the left";
+      //  msg = "2:obstacle on the left";
     }
     else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
       Motor_Move(-2000, -2000, 2000, 2000);
-    //  msg = "2:obstacle on the right";
+      //  msg = "2:obstacle on the right";
     }
-   // postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+    // postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
     delay(200);
   }
 }

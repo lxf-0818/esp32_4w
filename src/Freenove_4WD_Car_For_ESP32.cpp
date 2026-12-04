@@ -184,6 +184,8 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 {
+// m1_speed -= 200,m2_speed -= 200,m3_speed -= 200, m4_speed -= 200;
+
   if (motor_move_mutex == nullptr ||
       xSemaphoreTake(motor_move_mutex, portMAX_DELAY) != pdTRUE)
   {
@@ -196,7 +198,7 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 
   turnBreakLights.store(m1_speed == 0 && m2_speed == 0 &&
                         m3_speed == 0 && m4_speed == 0);
-                        
+
   m1_speed = MOTOR_1_DIRECTION * constrain(m1_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m2_speed = MOTOR_2_DIRECTION * constrain(m2_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
   m3_speed = MOTOR_3_DIRECTION * constrain(m3_speed, MOTOR_SPEED_MIN, MOTOR_SPEED_MAX);
@@ -250,6 +252,7 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN1, 0);
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN2, m4_speed);
   }
+
 
   xSemaphoreGive(motor_move_mutex);
 }
