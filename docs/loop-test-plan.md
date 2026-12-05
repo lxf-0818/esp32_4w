@@ -14,8 +14,11 @@ decision function used by MySQL steering.
 
 1. Set `USE_MYSQL_DISTANCE_STEERING` to `1` for database-controlled tests.
 2. Set `USE_MYSQL_DISTANCE_STEERING` to `0` for live sonar tests.
-3. Insert each test row into `esp32_car.distance_readings`.
-4. Restart the firmware or wait for the configured 500 ms poll period.
+3. For MySQL cases, configure the endpoint to use the isolated
+   `esp32_car_test` database and run the multi-row `INSERT` from
+   [`loop-test-data.sql`](loop-test-data.sql) once to queue all cases.
+4. Ensure the test table has no old rows before starting the firmware. Then
+   wait for the configured 500 ms poll period between inserted test rows.
 5. Observe the serial monitor and wheel movement.
 
 For MySQL tests, the firmware reads the first row whose `id` is greater than
@@ -41,20 +44,11 @@ In the MySQL regression path, a reverse action runs the motors backward for
 700 ms, then stops them. A turn action uses a 400 ms pivot pulse, calibrated
 from an observed 45-degree turn at 200 ms; verify the angle on the test surface.
 
-The `distance_readings_test.expected_action` column records the intended result
-for each row. For example:
-
-```sql
-INSERT INTO esp32_car.distance_readings_test
-  (left_cm, center_cm, right_cm, expected_action)
-VALUES
-  (19.99, 19.99, 19.99, 'Reverse'),
-  (20.00, 20.00, 20.00, 'Threshold boundary'),
-  (39.00, 39.00, 39.00, 'Obstacle branch'),
-  (40.00, 40.00, 40.00, 'Front limit'),
-  (41.00, 41.00, 41.00, 'Forward'),
-  (300.00, 300.00, 300.00, 'Timeout/no-reading');
-```
+The SQL file creates the endpoint-compatible `distance_readings` table in
+`esp32_car_test` and provides one labeled multi-row `INSERT` for the MySQL
+steering cases.
+Local sonar, IR override, servo, and network-failure cases require hardware or
+endpoint setup and cannot be triggered by inserting distance rows.
 
 ## 1. Loop Entry and Override Tests
 
@@ -209,9 +203,11 @@ Only relevant when `POST_DST` is active:
 
 For each database-controlled case:
 
-1. Insert the three distance values.
-2. Confirm that `after_id` returned no old rows.
-3. Restart the firmware or wait for the next unread row.
+1. Run the multi-row `INSERT` from [`loop-test-data.sql`](loop-test-data.sql)
+   once to queue all database cases.
+2. Confirm that `after_id` returns rows in ascending ID order.
+3. Confirm each row is consumed on a subsequent poll and compare its action
+   with `expected_action`.
 4. Confirm the serial distances.
 5. Confirm the turn signal and motor command.
 6. Record pass or fail.

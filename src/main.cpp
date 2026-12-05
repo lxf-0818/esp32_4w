@@ -283,62 +283,85 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
+  const int motor_speed = ir_motor_speed.load();
 
 #if USE_MYSQL_DISTANCE_STEERING
   runMysqlDistanceSteering();
   vTaskDelay(pdMS_TO_TICKS(10));
   return;
 #endif
+#ifndef REGRESS_TEST
+  const auto distance = get_distance(1);
+#else
+  std::array<float, 3> distance = {};
+  if (!readDistancefromMySQL(distance))
+  {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return;
+  }
+#endif
 
-  const int motor_speed = ir_motor_speed.load();
   //  Serial.printf("motor_speed %d\n", motor_speed);
 
-  get_distance_original(1);
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
     {
-      Motor_Move(-motor_speed, -motor_speed, 2 * motor_speed, 2 * motor_speed);
+      if (!moveIfAutonomous(-motor_speed, -motor_speed,
+                            2 * motor_speed, 2 * motor_speed))
+        return;
       msg = "1:obstacle on the right";
     }
     else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
     {
-      Motor_Move(2 * motor_speed, 2 * motor_speed, -motor_speed, -motor_speed);
+      if (!moveIfAutonomous(2 * motor_speed, 2 * motor_speed,
+                            -motor_speed, -motor_speed))
+        return;
       msg = "1:obstacle on the left";
     }
     else // There are no obstacles around
     {
-      Motor_Move(motor_speed, motor_speed, motor_speed, motor_speed);
+      if (!moveIfAutonomous(motor_speed, motor_speed,
+                            motor_speed, motor_speed))
+        return;
       msg = "1:clear";
     }
+#ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
-
+#endif
     delay(20);
   }
 
   else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
   {
-    Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
+    if (!moveIfAutonomous(0, 0, 0, 0))
+      return;
     get_distance_original(2);
     if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
       requestBuzzerAlert(1, 1);
-      Motor_Move(-motor_speed, -motor_speed, -motor_speed, -motor_speed);
+      if (!moveIfAutonomous(-motor_speed, -motor_speed,
+                            -motor_speed, -motor_speed))
+        return;
       msg = "2:too close to the obstacle";
     }
     else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
-      Motor_Move(2 * motor_speed, 2 * motor_speed,
-                 -2 * motor_speed, -2 * motor_speed);
+      if (!moveIfAutonomous(2 * motor_speed, 2 * motor_speed,
+                            -2 * motor_speed, -2 * motor_speed))
+        return;
       msg = "2:obstacle on the left";
     }
     else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
-      Motor_Move(-2 * motor_speed, -2 * motor_speed,
-                 2 * motor_speed, 2 * motor_speed);
+      if (!moveIfAutonomous(-2 * motor_speed, -2 * motor_speed,
+                            2 * motor_speed, 2 * motor_speed))
+        return;
       msg = "2:obstacle on the right";
     }
+#ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+#endif
     delay(200);
   }
 }
@@ -880,10 +903,16 @@ void handleControl(unsigned long value)
       Serial.println("IR turn left timed out waiting for IR mutex");
       return;
     }
-    turn_signal_direction.store(TURN_SIGNAL_LEFT);
-    turn(1);
-    turn_signal_direction.store(TURN_SIGNAL_NONE);
     xSemaphoreGive(xMutex_IR);
+
+    performAutonomousTurn(TURN_SIGNAL_LEFT, -DRIVE_SPEED, -DRIVE_SPEED,
+                          TURN_SPEED, TURN_SPEED, 3);
+    //Autonomous control timed out waiting for IR mutex
+     //                      
+    // turn_signal_direction.store(TURN_SIGNAL_LEFT);
+    // turn(1);
+    // turn_signal_direction.store(TURN_SIGNAL_NONE);
+    //  xSemaphoreGive(xMutex_IR);
     break;
   case 0xFF906F: // Receive the number '>>|'
     ir_override_active.store(true);
@@ -986,14 +1015,15 @@ void turn(int direction)
   motor1 = motor2 = motor3 = motor4 = MOTOR_SPEED;
   if (direction)
   {
-    motor1 *= -1;
+    motor1 *= -1; // left
     motor2 *= -1;
   }
   else
   {
-    motor3 *= -1;
+    motor3 *= -1; // turn right
     motor4 *= -1;
   }
+  Serial.printf("direction  %d motor speed %d %d %d %d\n", direction, motor1, motor2, motor3, motor4);
   Motor_Move(motor1, motor2, motor3, motor4);
   delay(200);
   Motor_Move(0, 0, 0, 0);
