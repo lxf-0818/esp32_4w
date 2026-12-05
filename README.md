@@ -12,6 +12,8 @@ and runs a rainbow animation on a WS2812 LED strip.
 - Supports IR manual movement and left/right turns, with autonomous movement
   paused during manual control.
 - Animates a 12-pixel WS2812 LED strip in a separate FreeRTOS task.
+- Shows solid red during a stopped IR override and flashes red while an IR
+  motor command is active.
 - Queues buzzer alerts at startup, on reverse actions, and on IR turns.
 - Prints sensor readings and diagnostics to the serial monitor.
 

@@ -52,7 +52,8 @@ does not replace those values. The MySQL path also performs local scans inside
 `taskLedStrip()` updates the WS2812 strip according to current state:
 
 - Orange blinking segments indicate a left or right turn.
-- Red indicates IR manual override.
+- During IR override, solid red indicates a zero motor command and flashing
+  red indicates a nonzero motor command.
 - Red rear lights indicate braking.
 - A rainbow animation is used as the default state.
 

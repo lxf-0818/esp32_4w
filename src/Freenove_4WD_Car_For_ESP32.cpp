@@ -10,7 +10,7 @@
 #define PCF8574_SCL 14       // Define the SCL pin number
 
 unsigned char sensorValue[4] = {0};
-std::atomic<bool> turnBreakLights{false};
+std::atomic<bool> turnBreakLights{true};
 PCF8574 TRACK_SENSOR(PCF8574_ADDRESS);
 
 // Trace module initialization

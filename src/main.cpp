@@ -15,8 +15,9 @@
  *
  * @tasks
  * - Main loop: Scans for obstacles and controls the motors.
- * - ledStrip: Blinks all WS2812 LEDs red during IR override; otherwise shows
- *   turn signals, brake lights, or the default rainbow animation.
+ * - ledStrip: Shows solid red when IR override is active and the motors are
+ *   commanded stopped, blinking red for a nonzero IR motor command, and
+ *   otherwise turn signals, brake lights, or the default rainbow animation.
  * - irTask: Polls the IR receiver and handles remote commands.
  * - buzzer: Plays queued buzzer alerts.
  *
@@ -466,9 +467,10 @@ void loop_save()
 /**
  * @brief Runs the WS2812 status-light animation task.
  *
- * Blinks all LEDs red during IR override, taking priority over turn signals.
- * Otherwise, displays turn signals, red brake lights on the rear LEDs, or the
- * default rainbow animation.
+ * Shows solid red during an IR override with a zero motor command and blinks
+ * red while the override has a nonzero motor command. Otherwise, displays turn
+ * signals, red brake lights on the rear LEDs, or the default rainbow
+ * animation.
  *
  * @param pvParameters Pointer to the LED task delay in milliseconds.
  */
@@ -480,6 +482,7 @@ void taskLedStrip(void *pvParameters)
   uint8_t j = 0;
   bool was_override_active = false;
   bool was_override_blink_on = false;
+  bool was_override_stopped = false;
 
   for (;;)
   {
@@ -487,14 +490,17 @@ void taskLedStrip(void *pvParameters)
     const int turn_direction = turn_signal_direction.load();
     if (override_active)
     {
+      const bool motors_stopped = turnBreakLights.load();
       const bool blink_on = (millis() / TURN_SIGNAL_BLINK_MS) % 2 == 0;
-      const uint32_t color = blink_on ? 0xFF0000 : 0;
+      const uint32_t color = motors_stopped || blink_on ? 0xFF0000 : 0;
       for (int i = 0; i < LEDS_COUNT; i++)
         strip.setLedColorData(i, color);
 
-      if (!was_override_active || blink_on != was_override_blink_on)
+      if (!was_override_active || motors_stopped != was_override_stopped ||
+          (!motors_stopped && blink_on != was_override_blink_on))
         strip.show();
       was_override_blink_on = blink_on;
+      was_override_stopped = motors_stopped;
     }
     else if (turn_direction == TURN_SIGNAL_LEFT || turn_direction == TURN_SIGNAL_RIGHT)
     {
