@@ -1,69 +1,105 @@
 # MySQL Distance Steering Test Plan
 
+Run motor tests with the wheels lifted or the car secured in a clear area.
+Keep an emergency stop available.
+
 ## Configuration
 
-1. Apply [`database.sql`](../database.sql) after replacing placeholder passwords.
-2. Configure the PHP environment with `DB_READER_USER=esp32_reader` and
-   `DB_READER_PASSWORD=<reader password>`.
-3. Set `USE_MYSQL_DISTANCE_STEERING` to `1` in `src/main.cpp`.
-4. Lift the car or place it in a clear area.
-5. Upload the firmware and open the serial monitor.
+1. Ensure the `esp32_reader` account exists and can read the isolated test
+   database. The fixture grants it `SELECT`.
+2. Set `DB_NAME=esp32_car_test`, `DB_READER_USER=esp32_reader`, and
+   `DB_READER_PASSWORD` in the PHP process environment for
+   `latest_distance.php`.
+3. Set `USE_MYSQL_DISTANCE_STEERING` to `1` in `src/main.cpp`, then build and
+   upload the firmware.
+4. Run [`loop-test-data.sql`](loop-test-data.sql) as a MySQL administrator to
+   create the isolated table and queue steering cases. Start from an empty
+   test table, or account for all rows with IDs greater
+   than the firmware's cursor. The cursor starts at zero on each boot.
+5. Do not include an exact-center-40 row in a moving batch: it issues no motor
+   command and can leave the previous command active.
 
-Set `USE_MYSQL_DISTANCE_STEERING` back to `0` to restore live sonar steering.
+Set `USE_MYSQL_DISTANCE_STEERING` back to `0` to restore the normal live-sonar
+or regression-input path.
 
-## Test Cases
+## Steering expectations
 
-| ID | Database values | Expected steering |
-| --- | --- | --- |
-| DB-ST-01 | left `25`, center `50`, right `25` | Forward |
-| DB-ST-02 | left `10`, center `50`, right `30` | Turn right |
-| DB-ST-03 | left `30`, center `50`, right `10` | Turn left |
-| DB-ST-04 | left `30`, center `10`, right `60` | Reverse or obstacle-turn logic |
-| DB-ST-05 | No row has an ID greater than the cursor | HTTP `204`; motors stop until a new row is available |
-| DB-ST-06 | Wi-Fi disconnected | Firmware skips MySQL polling |
-| DB-ST-07 | Endpoint unavailable | Firmware logs the HTTP failure |
-| DB-ST-08 | Values outside `0` to `300` | Firmware rejects the response |
-| DB-ST-09 | Insert several known rows from the database writer | The firmware reads them in ascending ID order, one per poll |
-| DB-ST-10 | Fail the GET request | Motors stop; the firmware does not steer using a stale row |
+The row contains `left_cm`, `center_cm`, and `right_cm` in centimeters.
+Threshold checks are strict: clear center is `center > 40`; the obstacle branch
+is `center < 40`; low is `< 25`. Center exactly `40` matches neither branch
+and does not issue a new motor command.
 
-## Verification
+| Input condition | Expected motor behavior |
+| --- | --- |
+| Center `> 40`; neither side `< 25` | Forward |
+| Center `> 40`; right `< 25` and `left >= right` | Left pivot |
+| Center `> 40`; left `< 25` and `left < right` | Right pivot |
+| Center `< 40` and `< 25` | Stop, then reverse and queue buzzer alert 1 |
+| Center `25` through `< 40`; left `< right` | Stop, then right pivot |
+| Center `25` through `< 40`; left `> right` | Stop, then left pivot |
+| Center `25` through `< 40`; equal sides | Stop and remain stopped |
+| Center exactly `40` | No steering branch; no new motor command |
 
-Insert known values:
+`applyDistanceSteering()` performs a local sonar scan, but uses the received
+database row for its steering comparisons. It issues direct motor commands for
+steering, so an IR override beginning during an in-progress MySQL decision may
+not interrupt that command. Verify manual takeover with the wheels lifted.
+
+## Database and endpoint verification
+
+Insert a single row in the isolated database:
 
 ```sql
-INSERT INTO esp32_car.distance_readings
-  (left_cm, center_cm, right_cm)
+INSERT INTO esp32_car_test.distance_readings
+  (left_cm, center_cm, right_cm, test_case, expected_action)
 VALUES
-  (25.00, 50.00, 25.00);
+  (50.00, 41.00, 50.00, 'MANUAL-01', 'Forward');
 ```
 
 Read the next row after ID `0`:
 
-```sh
+```powershell
 curl.exe -i "http://192.168.1.9/latest_distance.php?after_id=0"
 ```
 
-Use the returned `id` as the next cursor to fetch the following row:
+Use the returned ID as the next cursor:
 
-```sh
+```powershell
 curl.exe -i "http://192.168.1.9/latest_distance.php?after_id=RETURNED_ID"
 ```
 
-Inspect rows in the order the firmware consumes them:
+Inspect queued rows:
 
 ```sql
 SELECT id, left_cm, center_cm, right_cm, recorded_at
-FROM esp32_car.distance_readings
+FROM esp32_car_test.distance_readings
 ORDER BY id ASC;
 ```
 
-## Pass Criteria
+The firmware polls every 500 ms and consumes one row per successful poll, in
+ascending ID order. A `204` response or failed read stops the motors rather
+than reusing a stale row.
 
-- `GET /latest_distance.php?after_id=N` returns the first row with `id > N`.
-- Each row is consumed once per firmware boot and in ascending ID order.
-- Left, center, and right values are in range.
-- The ESP32 prints the database values and steers accordingly.
-- The firmware does not insert or update database rows in MySQL steering mode.
-- HTTP, Wi-Fi, JSON, and database failures do not generate out-of-range motor
-  commands.
-- Restoring the compile-time option to `0` restores live ultrasonic steering.
+## Failure cases
+
+| ID | Condition | Expected behavior |
+| --- | --- | --- |
+| NET-01 | No row has an ID greater than the cursor | HTTP `204`; motors are requested to stop |
+| NET-02 | Wi-Fi disconnected or GET fails | Error is logged; motors are requested to stop |
+| NET-03 | Missing field, malformed response, or invalid ID | Reject response; motors are requested to stop |
+| NET-04 | Any distance is below `0` or above `300` | Reject response; motors are requested to stop |
+| NET-05 | Distance is exactly `0` or `300` | Accept the value |
+
+To verify out-of-range values, insert one invalid row at a time and remove it
+after the test. An invalid row is not consumed as a valid steering row.
+
+## Pass criteria
+
+- The endpoint returns the first row with `id > after_id`.
+- The firmware consumes one row per 500 ms poll and advances its cursor only
+  after a valid response.
+- The printed left, center, and right values match the database row.
+- Every steering case matches the rules above.
+- Missing rows, failed reads, and invalid responses do not steer using stale
+  values.
+- Returning `USE_MYSQL_DISTANCE_STEERING` to `0` restores the non-MySQL mode.

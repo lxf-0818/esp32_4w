@@ -27,10 +27,12 @@ while moving and is typically too imprecise for tight turns. A compass/IMU and
 wheel encoders improve replay substantially; GPS-only replay is best suited to
 slow, open outdoor routes.
 
-Keep IR override available as an immediate manual takeover, and stop replay if
-GPS fix is lost or an obstacle is detected. You’ll also need to identify the
-GPS module and its wiring before choosing UART pins or implementing the GPS
-task.
+Keep IR override available as a manual takeover, and stop replay if GPS fix is
+lost or an obstacle is detected. The current MySQL steering path can issue
+direct motor writes during a pass already in progress, so synchronize any
+future replay motor control with IR override before relying on an immediate
+takeover. You’ll also need to identify the GPS module and its wiring before
+choosing UART pins or implementing the GPS task.
 
 ## Hardware Connections
 

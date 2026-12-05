@@ -1,232 +1,126 @@
 # Loop Function Test Plan
 
-This plan tests every branch of `loop()` in `src/main.cpp` and the motor
-decision function used by MySQL steering.
+This plan covers the active `loop()` input modes and the steering branches in
+`src/main.cpp`. Run every motor test with the wheels lifted or the car secured
+in a clear area.
 
-## Safety
+## Safety and configuration
 
-- Lift the car or place it on a stand before motor tests.
-- Keep the car in a clear area for forward and turn tests.
-- Test only one database row at a time.
-- Stop the firmware if an unexpected motor command occurs.
+- Keep an emergency stop available and stop testing if a motor command is
+  unexpected.
+- `USE_MYSQL_DISTANCE_STEERING` is currently `0`.
+- With `REGRESS_TEST` commented out, `loop()` uses live `get_distance(1)`.
+- With `REGRESS_TEST` enabled and MySQL steering disabled, `loop()` reads SQL
+  rows through `readDistancefromMySQL()`. It can consume rows as quickly as the
+  HTTP request completes; unlike MySQL steering mode, it has no 500 ms poll
+  interval. Feed it one row at a time.
+- `POST_DST` is enabled in the source. When using SQL rows for regression,
+  disable `POST_DST` so each input is not posted back as a new database row.
+- With `USE_MYSQL_DISTANCE_STEERING` enabled, rows are polled every 500 ms and
+  the fixture in [`loop-test-data.sql`](loop-test-data.sql) queues cases for
+  this mode. Start with a fresh test table or ensure its old rows will not be
+  replayed after firmware restart.
 
-## Configuration
+Run the fixture as a MySQL administrator after ensuring the
+`esp32_reader`@`127.0.0.1` account exists. It creates the isolated
+`esp32_car_test` table and grants that account `SELECT`. Do not run test
+inserts against the live database.
 
-1. Set `USE_MYSQL_DISTANCE_STEERING` to `1` for database-controlled tests.
-2. Set `USE_MYSQL_DISTANCE_STEERING` to `0` for live sonar tests.
-3. For MySQL cases, configure the endpoint to use the isolated
-   `esp32_car_test` database and run the multi-row `INSERT` from
-   [`loop-test-data.sql`](loop-test-data.sql) once to queue all cases.
-4. Ensure the test table has no old rows before starting the firmware. Then
-   wait for the configured 500 ms poll period between inserted test rows.
-5. Observe the serial monitor and wheel movement.
+## Thresholds and active steering rules
 
-For MySQL tests, the firmware reads the first row whose `id` is greater than
-its last-read ID. Insert only the row intended for the current test.
+The configured values are `OBSTACLE_DISTANCE = 40` cm and
+`OBSTACLE_DISTANCE_LOW = 25` cm. Both comparisons are strict:
 
-## Distance Categories
+- Center `> 40`: clear-path branch.
+- Center `< 40`: obstacle branch.
+- Center `== 40`: neither steering branch runs. The live sonar scan can still
+  stop the motors if a side reading is below 25 cm; otherwise, a motor command
+  from the preceding cycle may remain active. Test this boundary only from a
+  known stopped state with the wheels lifted.
+- In the clear-path branch, a right reading `< 25` with `left >= right`
+  commands a left pivot. Otherwise, a left reading `< 25` with `left < right`
+  commands a right pivot. If neither condition matches, the car drives forward.
+  When both sides are equally low, the right-side check wins and the car pivots
+  left.
+- In the obstacle branch, the motors are stopped first. Center `< 25` commands
+  reverse and queues buzzer alert 1. Otherwise `left < right` commands a right
+  pivot, `left > right` commands a left pivot, and equal sides remain stopped.
 
-The configured thresholds are:
+These comparisons are used by both the local/regression branch and
+`applyDistanceSteering()`. Local/regression motor speeds use
+`ir_motor_speed`; MySQL steering uses fixed speeds. MySQL steering also scans
+locally, but the steering decisions continue to use the database row.
 
-| Symbol | Value | Meaning |
-| --- | ---: | --- |
-| `LOW_MAX` | 19.99 cm | Below `OBSTACLE_DISTANCE_LOW` (20 cm) |
-| `LOW` | 20.00 cm | Equal to `OBSTACLE_DISTANCE_LOW`; not low |
-| `MID` | 39.00 cm | Below `OBSTACLE_DISTANCE` |
-| `FRONT_LIMIT` | 40.00 cm | Equal to `OBSTACLE_DISTANCE`; not clear |
-| `CLEAR` | 41.00 cm | Above `OBSTACLE_DISTANCE` |
-| `TIMEOUT` | 300.00 cm | Maximum or no-reading value |
+The local/regression obstacle branch calls `get_distance_original(2)`, but the
+local `distance` array shadows the global array written by that function. The
+additional scan therefore does not replace the input values used for the
+decision.
 
-The left, center, and right values are centimeters and normally range from
-`0` through `300`.
+## Steering cases
 
-In the MySQL regression path, a reverse action runs the motors backward for
-700 ms, then stops them. A turn action uses a 400 ms pivot pulse, calibrated
-from an observed 45-degree turn at 200 ms; verify the angle on the test surface.
+Use the listed order `left, center, right`. For SQL input, load the equivalent
+rows from the fixture. The `40.00` center case is intentionally separate
+because it issues no command and can leave the preceding motor output active.
 
-The SQL file creates the endpoint-compatible `distance_readings` table in
-`esp32_car_test` and provides one labeled multi-row `INSERT` for the MySQL
-steering cases.
-Local sonar, IR override, servo, and network-failure cases require hardware or
-endpoint setup and cannot be triggered by inserting distance rows.
-
-## 1. Loop Entry and Override Tests
-
-| ID | Initial state | Expected behavior |
+| ID | Distances (cm) | Expected motor behavior |
 | --- | --- | --- |
-| LOOP-01 | `ir_override_active = false` | `loop()` continues normally |
-| LOOP-02 | `ir_override_active = true` | `loop()` delays 10 ms and performs no scan, HTTP action, motor action, or MySQL poll |
-| LOOP-03 | IR override starts while MySQL polling executes | Polling or motor code stops using autonomous control because `moveIfAutonomous()` rejects the command |
-| LOOP-04 | IR override starts during a local scan | `Servo_Sweep()` may finish its current operation; `loop()` checks override before obstacle decisions where applicable |
+| STEER-01 | `50, 41, 50` | Forward |
+| STEER-02 | `50, 41, 24.99` | Left pivot |
+| STEER-03 | `24.99, 41, 50` | Right pivot |
+| STEER-04 | `24.99, 41, 24.99` | Left pivot; right-side check wins |
+| STEER-05 | `25, 41, 25` | Forward; 25 is not low |
+| STEER-06 | `50, 40.01, 50` | Forward |
+| STEER-07 | `50, 39.99, 50` | Stop and remain stopped; sides tie |
+| STEER-08 | `30, 39.99, 60` | Stop, then right pivot |
+| STEER-09 | `60, 39.99, 30` | Stop, then left pivot |
+| STEER-10 | `50, 24.99, 60` | Stop, then reverse; buzzer alert 1 |
+| STEER-11 | `30, 25, 60` | Stop, then right pivot; 25 is not reverse-low |
+| STEER-12 | `60, 25, 30` | Stop, then left pivot |
+| STEER-13 | `50, 40, 50` | No branch and no new motor command; use stopped start |
 
-## 2. MySQL Steering Branch Matrix
+For clear-path boundary coverage, also test right `20.00` and left `20.00`
+with center `41.00`; neither side is low, so the expected action is forward.
+For center boundaries, compare `39.99`, `40.00`, and `40.01` with sides set
+to `50.00`.
 
-`applyDistanceSteering()` produces the following combinations.
-
-| ID | Center | Right | Left | Expected action |
-| --- | ---: | ---: | ---: | --- |
-| MYSQL-01 | 41 | 20 | 20 | Forward |
-| MYSQL-02 | 41 | 19 | 50 | Turn left |
-| MYSQL-03 | 41 | 19 | 19 | Right obstacle wins; turn left |
-| MYSQL-04 | 41 | 20 | 19 | Turn right |
-| MYSQL-05 | 41 | 20 | 20 | Forward |
-| MYSQL-06 | 41 | 20 | 50 | Forward |
-| MYSQL-07 | 41 | 50 | 19 | Turn right |
-| MYSQL-08 | 41 | 50 | 20 | Forward |
-| MYSQL-09 | 41 | 50 | 50 | Forward |
-| MYSQL-10 | 40 | 50 | 50 | Stop; center is not reverse-low, left and right tie; turn left |
-| MYSQL-11 | 40 | 50 | 30 | Stop; left is lower; turn right |
-| MYSQL-12 | 40 | 30 | 50 | Stop; right is lower; turn left |
-| MYSQL-13 | 40 | 40 | 40 | Stop; equal sides; turn left |
-| MYSQL-14 | 40 | 19 | 50 | Stop; turn left because right side is clearer |
-| MYSQL-15 | 40 | 50 | 19 | Stop; turn right because left side is clearer |
-| MYSQL-16 | 19 | 50 | 50 | Stop, then reverse |
-| MYSQL-17 | 19 | 19 | 50 | Stop, then reverse |
-| MYSQL-18 | 19 | 50 | 19 | Stop, then reverse |
-| MYSQL-19 | 19 | 19 | 19 | Stop, then reverse |
-
-For the clear-center rows, right side is checked before left side. Therefore,
-when both sides are below 20 cm, the right-side branch takes precedence and
-the car turns left.
-
-### MySQL Threshold Boundary Cases
-
-| ID | Center | Left | Right | Expected action |
-| --- | ---: | ---: | ---: | --- |
-| MYSQL-B01 | 40.00 | 50.00 | 50.00 | Obstacle; equal sides; turn left |
-| MYSQL-B02 | 40.01 | 50.00 | 50.00 | Clear center; equal sides; forward |
-| MYSQL-B03 | 41.00 | 50.00 | 20.00 | Clear center; right is exactly 20; not low |
-| MYSQL-B04 | 41.00 | 50.00 | 19.99 | Clear center; turn left |
-| MYSQL-B05 | 41.00 | 19.99 | 50.00 | Clear center; turn right |
-| MYSQL-B06 | 41.00 | 20.00 | 50.00 | Clear center; left is exactly 20; not low |
-
-## 3. Live Local-Loop Clear-Center Matrix
-
-This matrix applies when the first `Servo_Sweep()` result has
-`center > 40`.
-
-| ID | Center | Right | Left | Expected action |
-| --- | ---: | ---: | ---: | --- |
-| LOCAL-C01 | 50 | 20 | 20 | Forward |
-| LOCAL-C02 | 50 | 19 | 50 | Turn left; 100 ms |
-| LOCAL-C03 | 50 | 19 | 19 | Turn left; right checked first |
-| LOCAL-C04 | 50 | 20 | 19 | Turn right; 100 ms |
-| LOCAL-C05 | 50 | 20 | 50 | Forward |
-| LOCAL-C06 | 50 | 50 | 19 | Turn right |
-| LOCAL-C07 | 50 | 50 | 20 | Forward |
-| LOCAL-C08 | 50 | 50 | 50 | Forward |
-| LOCAL-C09 | 40 | 50 | 50 | Obstacle path; second sweep |
-| LOCAL-C10 | 39 | 50 | 50 | Obstacle path; second sweep |
-
-The local clear path performs a 10 ms delay after the motor command.
-
-## 4. Live Local-Loop Obstacle Matrix
-
-This matrix applies when the first scan has `center <= 40`.
-The second scan replaces the distance array and is then evaluated.
-
-| ID | Second center | Second left | Second right | Expected action |
-| --- | ---: | ---: | ---: | --- |
-| LOCAL-O01 | 19 | 50 | 50 | Reverse |
-| LOCAL-O02 | 19 | 19 | 50 | Reverse; center takes precedence |
-| LOCAL-O03 | 19 | 50 | 19 | Reverse |
-| LOCAL-O04 | 20 | 30 | 60 | Turn left |
-| LOCAL-O05 | 20 | 60 | 30 | Turn right |
-| LOCAL-O06 | 25 | 30 | 60 | Turn left |
-| LOCAL-O07 | 25 | 60 | 30 | Turn right |
-| LOCAL-O08 | 25 | 30 | 30 | Turn right |
-| LOCAL-O09 | 25 | 60 | 60 | Turn right |
-| LOCAL-O10 | 39 | 30 | 30 | Turn right |
-| LOCAL-O11 | 40 | 50 | 50 | Turn right |
-| LOCAL-O12 | 40 | 30 | 60 | Turn left |
-| LOCAL-O13 | 40 | 60 | 30 | Turn right |
-
-For the local second-sweep comparison:
-
-- `left < right` turns left.
-- `left > right` turns right.
-- `left == right` takes the right/turn-right branch.
-
-The local code differs from MySQL steering: equal side distances turn right,
-and center equal to 40 is not reverse-low.
-
-### Local Threshold Boundary Cases
-
-| ID | Second center | Second left | Second right | Expected action |
-| --- | ---: | ---: | ---: | --- |
-| LOCAL-B01 | 19.99 | 50 | 50 | Reverse |
-| LOCAL-B02 | 20.00 | 50 | 50 | Compare left/right |
-| LOCAL-B03 | 39.99 | 30 | 60 | Turn left |
-| LOCAL-B04 | 40.00 | 30 | 60 | Turn left |
-| LOCAL-B05 | 40.01 | 30 | 60 | Second center does not change this second-sweep branch |
-
-## 5. HTTP and Network Combinations
-
-| ID | Wi-Fi | HTTP | JSON | Expected behavior |
-| --- | --- | --- | --- | --- |
-| NET-01 | Disconnected | Not sent | - | MySQL polling stops motors and logs disconnected Wi-Fi |
-| NET-02 | Connected | 204 | - | Stop motors; no stale steering row is used |
-| NET-03 | Connected | 200 | Valid row | Apply the row once |
-| NET-04 | Connected | 200 | Missing field | Reject row and stop motors |
-| NET-05 | Connected | 200 | Invalid JSON | Reject row and stop motors |
-| NET-06 | Connected | 400/500 | - | Stop motors and log HTTP failure |
-| NET-07 | Connected | 200 | Left `< 0` | Reject row and stop motors |
-| NET-08 | Connected | 200 | Center `> 300` | Reject row and stop motors |
-| NET-09 | Connected | 200 | Right `< 0` | Reject row and stop motors |
-| NET-10 | Connected | 200 | ID does not advance | Reject row and stop motors |
-
-If Wi-Fi or data fails, `runMysqlDistanceSteering()` sets the turn signal to
-none and invokes `moveIfAutonomous(0, 0, 0, 0)`.
-
-## 6. Live HTTP POST Combinations
-
-Only relevant when `POST_DST` is active:
-
-| ID | Wi-Fi | HTTP response | Expected behavior |
-| --- | --- | --- | --- |
-| POST-01 | Disconnected | - | POST skipped; scanning continues |
-| POST-02 | Connected | 2xx | Reading posted successfully |
-| POST-03 | Connected | 400/500 | POST failure logged; steering continues |
-
-## 7. Motor Guard and Servo Interrupt Tests
+## Loop override and network tests
 
 | ID | Condition | Expected behavior |
 | --- | --- | --- |
-| GUARD-01 | IR override false | Motor command executes |
-| GUARD-02 | IR override true | Motor command is rejected and `moveIfAutonomous()` returns false |
-| GUARD-03 | IR mutex unavailable for 1 second | Motor command is not applied and timeout is logged |
-| SERVO-01 | IR override false | Servo angle is applied |
-| SERVO-02 | IR override true | Servo angle is rejected |
-| SERVO-03 | IR override starts while servo function holds the mutex | Final override check prevents the angle change |
+| LOOP-01 | IR override active before `loop()` begins | The loop delays 10 ms and returns without taking a new reading |
+| LOOP-02 | Local/regression action passes through `moveIfAutonomous()` while IR override is active | The motor command is rejected |
+| LOOP-03 | No unread MySQL row or a failed MySQL read | MySQL path sets the turn signal to none and requests a stop |
+| LOOP-04 | MySQL row has valid distances in the inclusive `0` to `300` cm range | The row is passed to the steering logic |
+| LOOP-05 | MySQL response is malformed, missing required data, or outside range | The response is rejected; the MySQL path requests a stop |
 
-## 8. Test Procedure
+MySQL steering contains direct `Motor_Move()` calls for steering decisions.
+Do not assume the `moveIfAutonomous()` guard can interrupt a steering pass
+already in progress; verify IR takeover on the stand, especially while testing
+MySQL mode.
 
-For each database-controlled case:
+## IR turn tests
 
-1. Run the multi-row `INSERT` from [`loop-test-data.sql`](loop-test-data.sql)
-   once to queue all database cases.
-2. Confirm that `after_id` returns rows in ascending ID order.
-3. Confirm each row is consumed on a subsequent poll and compare its action
-   with `expected_action`.
-4. Confirm the serial distances.
-5. Confirm the turn signal and motor command.
-6. Record pass or fail.
+| ID | IR action | Expected behavior |
+| --- | --- | --- |
+| IR-01 | Left turn | `performAutonomousTurn()` holds the IR mutex through the pivot and stop, then queues buzzer pattern 3 |
+| IR-02 | Right turn | `performAutonomousTurn()` holds the IR mutex through the pivot and stop, then queues buzzer pattern 4 |
+| IR-03 | Left/right turn with `REGRESS_TEST` off | Pivot pulse is 200 ms |
+| IR-04 | Left/right turn with `REGRESS_TEST` on | Pivot pulse is 400 ms |
+| IR-05 | IR mutex unavailable for 1 second | Turn is skipped and `Manual turn timed out waiting for IR mutex` is logged |
 
-For each live-sonar case:
+## Test procedure and pass criteria
 
-1. Position a test obstacle to produce the requested left, center, and right
-   measurements.
-2. Confirm the values with the serial output.
-3. Compare the actual motor action with the table.
-4. Repeat the case three times to allow for sonar noise.
+1. Use the same input mode as the test case and confirm the serial distances
+   are ordered left, center, right.
+2. Compare the observed motor command with the expected behavior above. Repeat
+   live sonar boundary cases at least three times and record the actual
+   readings.
+3. Use a stopped starting state for center `40.00`; the firmware does not
+   automatically stop or change direction at that exact value.
+4. Confirm each IR turn stops after its pulse and queues the specified buzzer
+   pattern.
+5. Confirm missing/invalid MySQL data does not steer using a stale row.
 
-## Pass Criteria
-
-- Every listed branch produces the expected motor command.
-- Exact threshold values behave consistently with strict comparisons.
-- IR override prevents every autonomous motor and servo command.
-- Failed or missing MySQL data produces no movement.
-- Equal side distances follow the implementation-specific MySQL or local rule.
-- No stale motor command remains after a turn or stop.
-- A test with all values at `300` stops or times out according to the
-  implementation branch rather than producing an unexpected turn.
+Pass when all expected actions match, the car remains controllable by IR, and
+no unexpected movement occurs. Do not use an on-robot automated run for the
+center-40 boundary or regression input batches.

@@ -135,7 +135,9 @@ String performHttpGet(const char *url);
 bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id);
 void runMysqlDistanceSteering();
 void applyDistanceSteering(const std::array<float, 3> &distance);
-void performAutonomousTurn(int signal_direction, int m1_speed, int m2_speed, int m3_speed, int m4_speed, int alert_beat);
+void performAutonomousTurn(int signal_direction, int m1_speed, int m2_speed,
+                           int m3_speed, int m4_speed, int alert_beat,
+                           bool manual_override = false);
 int get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
 bool readDistancefromMySQL(std::array<float, 3> &distances);
@@ -897,35 +899,20 @@ void handleControl(unsigned long value)
   case 0xFFE01F: // Receive the number '|<<'
     ir_override_active.store(true);
     Serial.printf("turn left\n");
-
-    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
-      Serial.println("IR turn left timed out waiting for IR mutex");
-      return;
+      const int motor_speed = ir_motor_speed.load();
+      performAutonomousTurn(TURN_SIGNAL_LEFT, -motor_speed, -motor_speed,
+                            motor_speed, motor_speed, 3, true);
     }
-    xSemaphoreGive(xMutex_IR);
-
-    performAutonomousTurn(TURN_SIGNAL_LEFT, -DRIVE_SPEED, -DRIVE_SPEED,
-                          TURN_SPEED, TURN_SPEED, 3);
-    //Autonomous control timed out waiting for IR mutex
-     //                      
-    // turn_signal_direction.store(TURN_SIGNAL_LEFT);
-    // turn(1);
-    // turn_signal_direction.store(TURN_SIGNAL_NONE);
-    //  xSemaphoreGive(xMutex_IR);
     break;
   case 0xFF906F: // Receive the number '>>|'
     ir_override_active.store(true);
     Serial.printf("turn right\n");
-    if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
     {
-      Serial.println("IR turn right timed out waiting for IR mutex");
-      return;
+      const int motor_speed = ir_motor_speed.load();
+      performAutonomousTurn(TURN_SIGNAL_RIGHT, motor_speed, motor_speed,
+                            -motor_speed, -motor_speed, 4, true);
     }
-    turn_signal_direction.store(TURN_SIGNAL_RIGHT);
-    turn(0);
-    turn_signal_direction.store(TURN_SIGNAL_NONE);
-    xSemaphoreGive(xMutex_IR);
     break;
   case 0xffa25d: // // Receive the number "power" reboot
     ESP.restart();
@@ -1382,12 +1369,37 @@ void performAutonomousTurn(int signal_direction,
                            int m2_speed,
                            int m3_speed,
                            int m4_speed,
-                           int alert_beat)
+                           int alert_beat,
+                           bool manual_override)
 {
-  turn_signal_direction.store(signal_direction);
-  moveIfAutonomous(m1_speed, m2_speed, m3_speed, m4_speed);
-  delay(TURN_90_MS);
-  moveIfAutonomous(0, 0, 0, 0);
+  if (manual_override)
+  {
+    if (xMutex_IR == nullptr ||
+        xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+    {
+      Serial.println("Manual turn timed out waiting for IR mutex");
+      return;
+    }
+
+    turn_signal_direction.store(signal_direction);
+    Motor_Move(m1_speed, m2_speed, m3_speed, m4_speed);
+    delay(TURN_90_MS);
+    Motor_Move(0, 0, 0, 0);
+    xSemaphoreGive(xMutex_IR);
+  }
+  else
+  {
+    turn_signal_direction.store(signal_direction);
+    if (!moveIfAutonomous(m1_speed, m2_speed, m3_speed, m4_speed))
+    {
+      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      return;
+    }
+
+    delay(TURN_90_MS);
+    moveIfAutonomous(0, 0, 0, 0);
+  }
+
   turn_signal_direction.store(TURN_SIGNAL_NONE);
 
   if (alert_beat > 0)

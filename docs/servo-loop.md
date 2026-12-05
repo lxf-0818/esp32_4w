@@ -1,32 +1,33 @@
-# Servo Sweep Loop Documentation
+# Servo and Sonar Scanning
 
-This project uses a non-blocking servo control loop in [main.cpp](../src/main.cpp) to move both servos smoothly between 0° and 180°.
+The active `loop()` does not run a continuous ping-pong servo animation.
+Autonomous distance collection uses `get_distance()` in
+[`src/main.cpp`](../src/main.cpp), which positions the servo at fixed angles
+and measures left, center, and right sonar distances.
 
-## How the loop works
+## `get_distance()` scan
 
-The `loop()` function does not use `delay()`. Instead, it compares `millis()` with `last_servo_step_ms` and updates the servo target only when `SERVO_STEP_MS` has elapsed.
+The function:
 
-At each update:
+1. Points the sensor forward at 90 degrees and takes the minimum of three sonar
+   readings.
+2. Moves to the left position, waits 400 ms, and takes three readings.
+3. Moves to the right position, waits 400 ms, and takes three readings.
+4. Returns the servo to 90 degrees and returns values ordered as left, center,
+   right.
 
-1. The angle is incremented or decremented by `SERVO_STEP_DEG` depending on `servo_direction`.
-2. If the angle reaches `SERVO_MAX_ANGLE`, direction changes to `-1`.
-3. If the angle reaches `SERVO_MIN_ANGLE`, direction changes to `+1`.
-4. The resulting angle is sent to both `Servo_1_Angle(...)` and `Servo_2_Angle(...)`.
+`get_distance(1)` uses left/right angles of 150 and 30 degrees.
+`get_distance(2)` uses 180 and 0 degrees. Servo updates go through
+`setAutonomousServoAngles()`, which checks the IR override while holding
+`xMutex_IR`.
 
-This produces a continuous "ping-pong" sweep across the full configured range.
+## `get_distance_original()`
 
-## Tuning parameters
+The active local obstacle branch and MySQL steering function also call
+`get_distance_original()`. This routine takes one sonar reading at each of
+three positions with 100 ms delays. It writes into the global `distance`
+array. In `loop()`, the local decision array shadows that global, so this
+additional scan does not replace the values used by the active decision branch.
 
-All tuning values are declared as `constexpr`:
-
-- `SERVO_MIN_ANGLE` and `SERVO_MAX_ANGLE`: movement limits.
-- `SERVO_STEP_DEG`: angle increment per update.
-- `SERVO_STEP_MS`: time between updates.
-
-To make movement smoother, reduce `SERVO_STEP_DEG` and/or increase update rate (lower `SERVO_STEP_MS` carefully).  
-To make movement faster, increase `SERVO_STEP_DEG` and/or decrease `SERVO_STEP_MS`.
-
-## Why this is more stable than delay-based motion
-
-Using non-blocking timing avoids long pauses in `loop()`, which improves runtime consistency when other tasks (like the LED FreeRTOS task) are active.
-
+`Servo_Sweep()` remains available as a separate measurement routine, but the
+active `loop()` uses `get_distance()` for live sonar.
