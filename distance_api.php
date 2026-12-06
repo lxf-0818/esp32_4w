@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-//   /var/log/nginx 
+//   /etc/php/7.4/fpm/pool.d/www.conf
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -46,10 +46,15 @@ foreach (['left', 'center', 'right'] as $field) {
     }
 
     $distance = (float) $input[$field];
-  //  if (!is_finite($distance) || $distance < 0 || $distance > 300) {
+  //  if (!is_finite($distance) || $distance < 0 || $distance >= 300) {
   //      respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
   //  }
     $distances[$field] = $distance;
+}
+
+if (in_array(300.0, $distances, true)) {
+    http_response_code(204);
+    exit;
 }
 
 $extra = $input['extra'] ?? '';
@@ -63,8 +68,6 @@ $dbHost = "localhost";
 $dbName ="esp32_car";
 $dbUser = "example_esp_board";
 $dbPassword = "fullFat2021";
-
-//sudo vim /etc/php/7.4/fpm/pool.d/www.conf 
 
 //$dbHost = getenv('DB_HOST') ?: '127.0.0.1';
 //$dbName = getenv('DB_NAME');

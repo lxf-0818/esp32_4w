@@ -25,7 +25,7 @@
 #endif
 
 #define OBSTACLE_DISTANCE 40
-#define OBSTACLE_DISTANCE_LOW 25
+#define OBSTACLE_DISTANCE_LOW 20
 #define READ_LEFT 0
 #define READ_CENTER 1
 #define READ_RIGHT 2

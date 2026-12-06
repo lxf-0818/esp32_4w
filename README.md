@@ -109,6 +109,9 @@ not the commented environment-variable settings. Configure those values
 locally before deployment, and ensure the target `distance_readings` table has
 the columns used by the endpoint (`left_cm`, `center_cm`, `right_cm`, and
 `extra`).
+If any submitted distance is exactly 300 cm (the sonar timeout sentinel), the
+endpoint responds with HTTP 204 and skips the insert without reporting an
+error.
 
 [`database.sql`](database.sql) contains account grants and legacy table setup;
 it is not a complete schema for the active POST endpoint. Verify the table

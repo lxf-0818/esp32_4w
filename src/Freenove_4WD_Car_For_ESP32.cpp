@@ -184,7 +184,7 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 {
-// m1_speed -= 200,m2_speed -= 200,m3_speed -= 200, m4_speed -= 200;
+  // m1_speed -= 200,m2_speed -= 200,m3_speed -= 200, m4_speed -= 200;
 
   if (motor_move_mutex == nullptr ||
       xSemaphoreTake(motor_move_mutex, portMAX_DELAY) != pdTRUE)
@@ -252,7 +252,6 @@ void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN1, 0);
     pca9685.setChannelPulseWidth(PIN_MOTOR_M4_IN2, m4_speed);
   }
-
 
   xSemaphoreGive(motor_move_mutex);
 }
@@ -377,10 +376,24 @@ void Ultrasonic_Setup(void)
   pinMode(PIN_SONIC_ECHO, INPUT);  // set echoPin to input mode
   digitalWrite(PIN_SONIC_TRIG, LOW);
 }
-
-// Obtain ultrasonic distance data
-float get_Sonar(void)
+float get_Sonar_original(void) 
 {
+  unsigned long pingTime;
+  float distance;
+  digitalWrite(PIN_SONIC_TRIG, HIGH); // make trigPin output high level lasting for 10μs to triger HC_SR04,
+  delayMicroseconds(10);
+  digitalWrite(PIN_SONIC_TRIG, LOW);
+  pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait HC-SR04 returning to the high level and measure out this waitting time
+  if (pingTime != 0)
+    distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
+  else
+    distance = MAX_DISTANCE;
+  return distance; // return the distance value
+}
+// Obtain ultrasonic distance data
+float get_Sonar(int position)
+{
+ //position is used if pingtime=0 to retieve lastest vaild feom db
   constexpr uint32_t minimum_ping_interval_ms = 60;
   constexpr uint8_t maximum_ping_attempts = 5;
   static uint32_t last_ping_ms = 0;
@@ -405,6 +418,11 @@ float get_Sonar(void)
     digitalWrite(PIN_SONIC_TRIG, LOW);
 
     pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
+    if (pingTime == 0)
+    {
+      //delay(500);
+      Serial.printf("pingtime = 0 %d\n", attempt);
+    }
   }
 
   float distance;
@@ -413,17 +431,16 @@ float get_Sonar(void)
   else
   {
     Motor_Move(0, 0, 0, 0);
-    distance = 10;
-    Serial.printf("!pingTime forced distance  %f\n", distance);
+    distance = MAX_DISTANCE;
+  //  Serial.printf("!pingTime forced distance  %f\n", distance);
   }
 
-  if (distance < OBSTACLE_DISTANCE_LOW )
+  if (distance < OBSTACLE_DISTANCE_LOW)
   {
     Motor_Move(0, 0, 0, 0);
-    Serial.printf("emergency stop %f\n", distance);
-    return distance *= -1;
+  //  Serial.printf("emergency stop %f\n", distance);
+    // return distance *= -1;
   }
-
 
   return distance; // return the distance value
 }

@@ -151,7 +151,8 @@ void WiFi_Setup_STA(void);
 void photosensitive();
 void flashSSD(const std::array<float, 3> &distance);
 bool checkSSD();
-float get_Sonar(void);
+float get_Sonar(int position);
+float get_Sonar_original(void);
 
 HTTPClient http;
 WiFiServer server_Cmd(4000);
@@ -228,13 +229,16 @@ void setup()
   }
   else
   {
+
     requestBuzzerAlert(1, 1);
   }
 
   WiFi_Setup_STA();
   ssd_available = checkSSD();
-  ir_override_active.store(true);
-
+  ir_override_active.store(true); // park mode
+#if DISABLE_MOTORS
+  Serial.println("Motor Disabled");
+#endif
   Serial.println("hello world");
 }
 
@@ -294,7 +298,9 @@ void loop()
   return;
 #endif
 #ifndef REGRESS_TEST
-  const auto distance = get_distance(1);
+  // const auto distance = get_distance(1);
+  get_distance_original(1);
+
 #else
   std::array<float, 3> distance = {};
   if (!readDistancefromMySQL(distance))
@@ -350,16 +356,23 @@ void loop()
     }
     else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
+      // performAutonomousTurn(TURN_SIGNAL_LEFT, -motor_speed, -motor_speed,
+      //                       motor_speed, motor_speed, 3, false);
+
       if (!moveIfAutonomous(2 * motor_speed, 2 * motor_speed,
                             -2 * motor_speed, -2 * motor_speed))
         return;
+
       msg = "2:obstacle on the left";
     }
     else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
+      // performAutonomousTurn(TURN_SIGNAL_RIGHT, motor_speed, motor_speed,
+      //                       -motor_speed, -motor_speed, 4, false);
       if (!moveIfAutonomous(-2 * motor_speed, -2 * motor_speed,
                             2 * motor_speed, 2 * motor_speed))
         return;
+
       msg = "2:obstacle on the right";
     }
 #ifdef POST_DST
@@ -689,7 +702,7 @@ static float get_minimum_sonar(float stop_distance)
   bool stop_applied = false;
   for (float &reading : readings)
   {
-    reading = get_Sonar();
+    reading = get_Sonar(1); 
     if (!stop_applied && reading < stop_distance)
       stop_applied = moveIfAutonomous(0, 0, 0, 0);
 
@@ -757,17 +770,25 @@ void get_distance_original(int car_mode)
     add_angle = 30;
 
   Servo_2_Angle(90);
+
   Servo_1_Angle(120 + add_angle);
   delay(100);
-  distance[0] = get_Sonar(); // Get the data on the left
+  distance[0] = get_Sonar(0); // Get the data on the left
 
   Servo_1_Angle(90);
   delay(100);
-  distance[1] = get_Sonar(); // Get the data in the middle
+  distance[1] = get_Sonar(1); // Get the data in the middle
 
   Servo_1_Angle(60 - add_angle);
   delay(100);
-  distance[2] = get_Sonar(); // Get the data on the right
+  distance[2] = get_Sonar(2); // Get the data on the right
+
+  #define TRACE
+#ifdef TRACE
+  Serial.printf("left %f ", distance[READ_LEFT]);
+  Serial.printf("center %f ", distance[READ_CENTER]);
+  Serial.printf("right %f \n", distance[READ_RIGHT]);
+#endif
 }
 /**
  * @brief Sets servo angles unless manual IR control has taken over.
