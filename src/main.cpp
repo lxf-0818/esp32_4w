@@ -105,6 +105,7 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 // the override indicator. std::atomic makes those reads and writes safe across
 // tasks without needing a mutex just to access the flag.
 std::atomic<bool> ir_override_active{false};
+std::atomic<bool> servo_override_active{false};
 std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
 std::atomic<int> ir_motor_speed{1000};
 
@@ -143,7 +144,7 @@ int get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
 bool readDistancefromMySQL(std::array<float, 3> &distances);
 void ClientConnected();
-void get_distance_original(int car_mode);
+std::array<float, 3> get_distance_new(int car_mode);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -228,18 +229,24 @@ void setup()
     buzzer_alert_queue = nullptr;
   }
   else
-  {
-
     requestBuzzerAlert(1, 1);
-  }
 
   WiFi_Setup_STA();
   ssd_available = checkSSD();
   ir_override_active.store(true); // park mode
+
+  if (get_Sonar(1) < START_SERVO_SCAN)
+    servo_override_active.store(true);
+  else
+    servo_override_active.store(false);
+
+  Serial.printf("servo override %s\n", servo_override_active.load() ? "true" : "false");
+
 #if DISABLE_MOTORS
   Serial.println("Motor Disabled");
 #endif
   Serial.println("hello world");
+   Servo_2_Angle(80);
 }
 
 void Request_Emergency_Stop(void)
@@ -290,18 +297,74 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
-  const int motor_speed = ir_motor_speed.load();
+
+  const auto distance = get_distance_new(1);
+  if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
+  {
+    if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
+    {
+      Motor_Move(-1000, -1000, 2000, 2000);
+      msg = "1:obstacle on the right";
+    }
+    else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
+    {
+      Motor_Move(2000, 2000, -1000, -1000);
+      msg = "1:obstacle on the left";
+    }
+    else // There are no obstacles around
+    {
+      Motor_Move(1000, 1000, 1000, 1000);
+      msg = "1:clear";
+    }
+#ifdef POST_DST
+    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+#endif
+    delay(20);
+  }
+
+  else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
+  {
+    Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
+    const auto distance = get_distance(2);
+    
+    if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
+    {
+      Motor_Move(-1000, -1000, -1000, -1000);
+      msg = "2:too close to the obstacle";
+    }
+    else if (distance[0] < distance[2]) // There is also an obstacle on the left
+    {
+      Motor_Move(2000, 2000, -2000, -2000);
+      msg = "2: obstacle on the left";
+    }
+    else if (distance[0] > distance[2]) // There is also an obstacle on the right
+    {
+      Motor_Move(-2000, -2000, 2000, 2000);
+      msg = "2: obstacle on the right";
+    }
+#ifdef POST_DST
+    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+#endif
+  }
+
+  delay(200);
+}
+
+void loop_new()
+{
+  std::string msg;
+  if (ir_override_active.load())
+  {
+    vTaskDelay(pdMS_TO_TICKS(10));
+    return;
+  }
 
 #if USE_MYSQL_DISTANCE_STEERING
   runMysqlDistanceSteering();
   vTaskDelay(pdMS_TO_TICKS(10));
   return;
 #endif
-#ifndef REGRESS_TEST
-  // const auto distance = get_distance(1);
-  get_distance_original(1);
-
-#else
+#ifdef REGRESS_TEST
   std::array<float, 3> distance = {};
   if (!readDistancefromMySQL(distance))
   {
@@ -310,8 +373,8 @@ void loop()
   }
 #endif
 
-  //  Serial.printf("motor_speed %d\n", motor_speed);
-
+  const int motor_speed = ir_motor_speed.load();
+  const auto distance = get_distance_new(1);
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
@@ -338,14 +401,15 @@ void loop()
 #ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
 #endif
-    delay(20);
+    //  delay(20);
   }
 
   else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
   {
-    if (!moveIfAutonomous(0, 0, 0, 0))
+    if (!moveIfAutonomous(0, 0, 0, 0)) // stop
       return;
-    get_distance_original(2);
+
+    const auto distance = get_distance_new(2);
     if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
       requestBuzzerAlert(1, 1);
@@ -378,7 +442,7 @@ void loop()
 #ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
 #endif
-    delay(200);
+    //    delay(200);
   }
 }
 void loop_save()
@@ -633,7 +697,7 @@ std::array<float, 3> Servo_Sweep()
 
   Servo_1_Angle(90);
   delay(300);
-  distances[READ_CENTER] = Get_Sonar();
+  distances[READ_CENTER] = get_Sonar(1);
   if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
   {
     Motor_Move(0, 0, 0, 0);
@@ -648,7 +712,7 @@ std::array<float, 3> Servo_Sweep()
   {
     Servo_1_Angle(i);
     delay(350);
-    const float reading = Get_Sonar();
+    const float reading = get_Sonar(1);
     if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
       distances[READ_RIGHT] = reading;
@@ -664,7 +728,7 @@ std::array<float, 3> Servo_Sweep()
   {
     Servo_1_Angle(i);
     delay(350);
-    const float reading = Get_Sonar();
+    const float reading = get_Sonar(1);
     Serial.printf("right Angle: %d, distance: %.2f cm\n ", i, reading);
     if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
@@ -702,7 +766,7 @@ static float get_minimum_sonar(float stop_distance)
   bool stop_applied = false;
   for (float &reading : readings)
   {
-    reading = get_Sonar(1); 
+    reading = get_Sonar(1);
     if (!stop_applied && reading < stop_distance)
       stop_applied = moveIfAutonomous(0, 0, 0, 0);
 
@@ -761,34 +825,44 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   return distances;
 }
 // Get distance values for different angles
-void get_distance_original(int car_mode)
+std::array<float, 3> get_distance_new(int car_mode)
 {
+  std::array<float, 3> distances = {300, 300, 300};
   int add_angle = 30;
+
+ // Servo_2_Angle(90);
+
+  Servo_1_Angle(90);
+  delay(100);
+  distances[1] = get_Sonar(1); // Get the data in the middle
+  if (distances[1] > START_SERVO_SCAN)
+  {
+    servo_override_active.store(true);
+    //  Serial.printf("Servo disabled ");
+    return distances;
+  }
+  servo_override_active.store(false);
+
   if (car_mode == 1)
     add_angle = 0;
   else
     add_angle = 30;
 
-  Servo_2_Angle(90);
-
   Servo_1_Angle(120 + add_angle);
   delay(100);
-  distance[0] = get_Sonar(0); // Get the data on the left
-
-  Servo_1_Angle(90);
-  delay(100);
-  distance[1] = get_Sonar(1); // Get the data in the middle
+  distances[0] = get_Sonar(0); // Get the data on the left
 
   Servo_1_Angle(60 - add_angle);
   delay(100);
-  distance[2] = get_Sonar(2); // Get the data on the right
+  distances[2] = get_Sonar(2); // Get the data on the right
 
-  #define TRACE
+#define TRACE
 #ifdef TRACE
-  Serial.printf("left %f ", distance[READ_LEFT]);
-  Serial.printf("center %f ", distance[READ_CENTER]);
-  Serial.printf("right %f \n", distance[READ_RIGHT]);
+  Serial.printf("left %f ", distances[READ_LEFT]);
+  Serial.printf("center %f ", distances[READ_CENTER]);
+  Serial.printf("right %f \n", distances[READ_RIGHT]);
 #endif
+  return distances;
 }
 /**
  * @brief Sets servo angles unless manual IR control has taken over.
@@ -884,6 +958,7 @@ void handleControl(unsigned long value)
   {
   case 0xffe21d:
     Request_Emergency_Stop();
+    Servo_2_Angle(90);
     break;
   case 0xffa857: // Receive the number '>'
     Serial.println("IR resume command received");
@@ -970,8 +1045,8 @@ void handleControl(unsigned long value)
       Serial.println("IR Mutex timed out waiting for IR mutex");
       servo2_button_held = false;
       return;
-    }
-    servo2_angle = 100;
+    } 
+    servo2_angle = 90;
     Servo_2_Angle(servo2_angle);
     Serial.println("setting servo 2 degress pointing level");
     xSemaphoreGive(xMutex_IR);
@@ -998,6 +1073,8 @@ void handleControl(unsigned long value)
     photosensitive();
     break;
     //
+    
+
   case NEC_REPEAT_CODE: // NEC repeat frame while an IR button is held.
     if (servo2_button_held)
     {
@@ -1007,7 +1084,8 @@ void handleControl(unsigned long value)
         Serial.println("IR servo 2 timed out waiting for IR mutex");
         break;
       }
-      servo2_angle = constrain(servo2_angle + 5, 0, 180);
+      servo_override_active.store(true);
+      servo2_angle = constrain(servo2_angle - 5, 0, 180);
       Servo_2_Angle(servo2_angle);
       Serial.printf("setting servo 2 angle to %d degrees\n", servo2_angle);
       xSemaphoreGive(xMutex_IR);
@@ -1265,7 +1343,7 @@ String performHttpGet(const char *url)
 void applyDistanceSteering(const std::array<float, 3> &distance)
 {
   Serial.printf("applyDst l:%f c:%f r%f \n", distance[0], distance[1], distance[2]);
-  get_distance_original(1);
+  get_distance_new(1);
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
     if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
@@ -1292,7 +1370,7 @@ void applyDistanceSteering(const std::array<float, 3> &distance)
   else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
   {
     Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
-    get_distance_original(2);
+    get_distance_new(2);
     if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
       requestBuzzerAlert(1, 1);

@@ -23,9 +23,9 @@
 #ifndef DISABLE_SERVOS
 #define DISABLE_SERVOS 0
 #endif
-
-#define OBSTACLE_DISTANCE 40
-#define OBSTACLE_DISTANCE_LOW 20
+#define START_SERVO_SCAN 55
+#define OBSTACLE_DISTANCE 60
+#define OBSTACLE_DISTANCE_LOW 40
 #define READ_LEFT 0
 #define READ_CENTER 1
 #define READ_RIGHT 2
@@ -59,6 +59,6 @@ int get_Photosensitive(void);    // Gets the photosensitive resistance value
 
 /////////////////////Ultrasonic drive area/////////////////////////////////
 void Ultrasonic_Setup(void); // Ultrasonic initialization
-float Get_Sonar(void);       // Obtain ultrasonic distance data
+// float Get_Sonar(void);       // Obtain ultrasonic distance data
 
 #endif

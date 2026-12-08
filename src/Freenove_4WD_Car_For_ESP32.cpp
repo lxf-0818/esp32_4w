@@ -418,28 +418,25 @@ float get_Sonar(int position)
     digitalWrite(PIN_SONIC_TRIG, LOW);
 
     pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
-    if (pingTime == 0)
-    {
-      //delay(500);
-      Serial.printf("pingtime = 0 %d\n", attempt);
-    }
+    // if (pingTime == 0)   Serial.printf("pingtime = 0 %d\n", attempt);
   }
 
   float distance;
   if (pingTime != 0)
+  {
     distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
+    if (distance < OBSTACLE_DISTANCE_LOW)
+      Motor_Move(0, 0, 0, 0);
+  }
   else
   {
     Motor_Move(0, 0, 0, 0);
     distance = MAX_DISTANCE;
-  //  Serial.printf("!pingTime forced distance  %f\n", distance);
   }
 
   if (distance < OBSTACLE_DISTANCE_LOW)
   {
     Motor_Move(0, 0, 0, 0);
-  //  Serial.printf("emergency stop %f\n", distance);
-    // return distance *= -1;
   }
 
   return distance; // return the distance value
