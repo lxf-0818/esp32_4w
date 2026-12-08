@@ -196,10 +196,6 @@ void setup()
     ir_task_handle = nullptr;
     Serial.println("IR task creation failed; remote control unavailable");
   }
-
-  // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
-  Ultrasonic_Setup();
-  PCA9685_Setup(); // Motor PCA9685 chip initializes
   if (xTaskCreate(taskEmergencyStop, "emergencyStop", TASK_STACK_SIZE, nullptr,
                   configMAX_PRIORITIES - 1, &emergency_stop_task_handle) == pdPASS)
   {
@@ -211,6 +207,10 @@ void setup()
     emergency_stop_task_handle = nullptr;
     Serial.println("Emergency stop task creation failed; software stop unavailable");
   }
+  // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
+  Ultrasonic_Setup();
+  PCA9685_Setup(); // Motor PCA9685 chip initializes
+  
   Track_Setup(); // Trace module initialization
   Photosensitive_Setup();
   photosensitive_init_value = get_Photosensitive();
@@ -542,12 +542,12 @@ void loop_save()
 }
 //
 /**
- * @brief Runs the WS2812 status-light animation task.
+ * @brief Updates the WS2812 status indicators and idle animation.
  *
- * Shows solid red during an IR override with a zero motor command and blinks
- * red while the override has a nonzero motor command. Otherwise, displays turn
- * signals, red brake lights on the rear LEDs, or the default rainbow
- * animation.
+ * IR override indication takes priority: the strip is solid red while the
+ * motors are stopped and blinks red while they are moving. Otherwise, the task
+ * displays turn signals with rear brake lights, or the default rainbow
+ * animation when no turn signal is active.
  *
  * @param pvParameters Pointer to the LED task delay in milliseconds.
  */
