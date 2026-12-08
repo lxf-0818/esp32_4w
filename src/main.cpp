@@ -313,7 +313,7 @@ void loop()
     }
     else // There are no obstacles around
     {
-      Motor_Move(1000, 1000, 1000, 1000);
+      Motor_Move(2000, 2000, 2000, 2000);
       msg = "1:clear";
     }
 #ifdef POST_DST
@@ -334,12 +334,12 @@ void loop()
     }
     else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
-      Motor_Move(2000, 2000, -2000, -2000);
+      Motor_Move(1000, 1000, -1000, -1000);
       msg = "2: obstacle on the left";
     }
     else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
-      Motor_Move(-2000, -2000, 2000, 2000);
+      Motor_Move(-1000, -1000, 1000, 1000);
       msg = "2: obstacle on the right";
     }
 #ifdef POST_DST
