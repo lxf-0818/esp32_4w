@@ -956,7 +956,7 @@ void handleControl(unsigned long value)
 
   switch (value)
   {
-  case 0xffe21d:
+  case 0xffe21d:   // recieved the "MENU"
     Request_Emergency_Stop();
     Servo_2_Angle(90);
     break;
@@ -1515,7 +1515,7 @@ void photosensitive(void)
 {
   if (get_Photosensitive() < (photosensitive_init_value - photosensitive_sensitivity))
   {
-    Serial.printf("left\n");
+    Serial.printf("right\n");
     // wheel(2,100);
     Motor_Move(-2000, -2000, 2000, 2000);
     delay(1000);
@@ -1525,7 +1525,7 @@ void photosensitive(void)
   else if (get_Photosensitive() > (photosensitive_init_value + photosensitive_sensitivity))
   {
     //    wheel(1,100);
-    Serial.printf("right\n");
+    Serial.printf("left\n");
     Motor_Move(2000, 2000, -2000, -2000);
     delay(1000);
     Motor_Move(0, 0, 0, 0);
