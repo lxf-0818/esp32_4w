@@ -70,8 +70,11 @@ constexpr int SERVO_MIN_ANGLE = 0;
 constexpr int SERVO_MAX_ANGLE = 180;
 constexpr int SERVO_STEP_DEG = 2;
 constexpr uint32_t SERVO_STEP_MS = 40;
-constexpr int DRIVE_SPEED = 600;
-constexpr int TURN_SPEED = 800;
+constexpr int HW_DRIVE_SPEED = 2000;
+constexpr int DRIVE_SPEED = 800;
+constexpr int HW_TURN_SPEED = 1000;
+constexpr int TURN_SPEED = 600;
+constexpr uint32_t IR_RELEASE_TIMEOUT_MS = 250;
 #ifdef REGRESS_TEST
 constexpr uint32_t TURN_90_MS = 400;
 #else
@@ -107,7 +110,9 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 std::atomic<bool> ir_override_active{false};
 std::atomic<bool> servo_override_active{false};
 std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
-std::atomic<int> ir_motor_speed{1000};
+std::atomic<int> ir_motor_speed{HW_DRIVE_SPEED};
+bool ir_reverse_active = false;
+uint32_t ir_reverse_last_signal_ms = 0;
 
 /**
  * @brief Describes a buzzer pattern queued for the buzzer task.
@@ -124,6 +129,7 @@ void taskBuzzer(void *pvParameters);
 void requestBuzzerAlert(int beat, int rebeat);
 void handleControl(unsigned long value);
 void irTask(void *pvParameters);
+bool stopIRReverse();
 void taskEmergencyStop(void *pvParameters);
 void PCA9685_Setup();
 void Photosensitive_Setup(void);
@@ -210,8 +216,9 @@ void setup()
   // Moved Ultrasonic_Setup() after "strip.begin()" because strip.began() fails !
   Ultrasonic_Setup();
   PCA9685_Setup(); // Motor PCA9685 chip initializes
-  
+
   Track_Setup(); // Trace module initialization
+
   Photosensitive_Setup();
   photosensitive_init_value = get_Photosensitive();
 
@@ -246,49 +253,9 @@ void setup()
   Serial.println("Motor Disabled");
 #endif
   Serial.println("hello world");
-   Servo_2_Angle(80);
+  Servo_2_Angle(80);
 }
 
-void Request_Emergency_Stop(void)
-{
-  ir_override_active.store(true);
-  if (motorEmergencyStopLatched.exchange(true, std::memory_order_relaxed))
-    return;
-
-  if (emergency_stop_task_handle != nullptr)
-    xTaskNotifyGive(emergency_stop_task_handle);
-}
-
-bool Restore_After_Emergency_Stop(void)
-{
-  ir_override_active.store(true);
-
-  if (xMutex_IR == nullptr ||
-      xSemaphoreTake(xMutex_IR, portMAX_DELAY) != pdTRUE)
-  {
-    Serial.println("Emergency stop restore could not acquire IR mutex");
-    return false;
-  }
-
-  Motor_Move(0, 0, 0, 0);
-  motorEmergencyStopLatched.store(false, std::memory_order_relaxed);
-  turn_signal_direction.store(TURN_SIGNAL_NONE);
-  ir_override_active.store(false);
-  xSemaphoreGive(xMutex_IR);
-  Serial.println("Emergency stop released; autonomous mode resumed");
-  return true;
-}
-
-void taskEmergencyStop(void *pvParameters)
-{
-  (void)pvParameters;
-  for (;;)
-  {
-    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    Motor_Move(0, 0, 0, 0);
-    Serial.println("Emergency stop latched; IR remains active. Send the resume command to release.");
-  }
-}
 void loop()
 {
   std::string msg;
@@ -297,55 +264,51 @@ void loop()
     vTaskDelay(pdMS_TO_TICKS(10));
     return;
   }
+  const int drive_speed = ir_motor_speed.load();
+  const int turn_speed = drive_speed - 1000;
 
   const auto distance = get_distance_new(1);
+  // only the center is measured  when distance > 60cm
   if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 40cm of the front of the car
   {
-    if (distance[0] >= distance[2] && distance[2] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the right
-    {
-      Motor_Move(-1000, -1000, 2000, 2000);
-      msg = "1:obstacle on the right";
-    }
-    else if (distance[0] < distance[2] && distance[0] < OBSTACLE_DISTANCE_LOW) // There is an obstacle on the left
-    {
-      Motor_Move(2000, 2000, -1000, -1000);
-      msg = "1:obstacle on the left";
-    }
-    else // There are no obstacles around
-    {
-      Motor_Move(2000, 2000, 2000, 2000);
-      msg = "1:clear";
-    }
+    // There are no obstacles around
+    if (!moveIfAutonomous(drive_speed, drive_speed, drive_speed, drive_speed))
+      return;
+    msg = "1:clear";
 #ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
 #endif
     delay(20);
   }
 
-  else if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
+  if (distance[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
   {
-    Motor_Move(0, 0, 0, 0); // Stop the car to judge the situation
+    if (!moveIfAutonomous(0, 0, 0, 0)) // Stop the car to judge the situation
+      return;
     const auto distance = get_distance(2);
-    
+
     if (distance[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
-      Motor_Move(-1000, -1000, -1000, -1000);
+      if (!moveIfAutonomous(-1000, -1000, -1000, -1000))
+        return;
       msg = "2:too close to the obstacle";
     }
     else if (distance[0] < distance[2]) // There is also an obstacle on the left
     {
-      Motor_Move(1000, 1000, -1000, -1000);
+      if (!moveIfAutonomous(1000, 1000, -1000, -1000))
+        return;
       msg = "2: obstacle on the left";
     }
     else if (distance[0] > distance[2]) // There is also an obstacle on the right
     {
-      Motor_Move(-1000, -1000, 1000, 1000);
+      if (!moveIfAutonomous(-1000, -1000, 1000, 1000))
+        return;
       msg = "2: obstacle on the right";
     }
 #ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
 #endif
-  }
+  } 
 
   delay(200);
 }
@@ -671,8 +634,31 @@ void irTask(void *pvParameters)
     {
       handleControl(ir_recv.data());
     }
+    if (ir_reverse_active &&
+        static_cast<uint32_t>(millis() - ir_reverse_last_signal_ms) >= IR_RELEASE_TIMEOUT_MS)
+    {
+      stopIRReverse();
+    }
     vTaskDelay(pdMS_TO_TICKS(5));
   }
+}
+
+bool stopIRReverse()
+{
+  if (!ir_reverse_active)
+    return true;
+
+  if (xSemaphoreTake(xMutex_IR, pdMS_TO_TICKS(1000)) != pdTRUE)
+  {
+    Serial.println("IR reverse stop timed out waiting for IR mutex");
+    ir_reverse_last_signal_ms = millis();
+    return false;
+  }
+
+  Motor_Move(0, 0, 0, 0);
+  xSemaphoreGive(xMutex_IR);
+  ir_reverse_active = false;
+  return true;
 }
 
 /**
@@ -692,7 +678,7 @@ void irTask(void *pvParameters)
  */
 std::array<float, 3> Servo_Sweep()
 {
-  constexpr float SONAR_TIMEOUT_DISTANCE = 300.0f;
+  constexpr float SONAR_TIMEOUT_DISTANCE = 401.0f;
   std::array<float, 3> distances = {SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE, SONAR_TIMEOUT_DISTANCE};
 
   Servo_1_Angle(90);
@@ -825,12 +811,9 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   return distances;
 }
 // Get distance values for different angles
-std::array<float, 3> get_distance_new(int car_mode)
+std::array<float, 3> get_distance_new(int angle_offset_mode)
 {
-  std::array<float, 3> distances = {300, 300, 300};
-  int add_angle = 30;
-
- // Servo_2_Angle(90);
+  std::array<float, 3> distances = {.99, .99, .99};
 
   Servo_1_Angle(90);
   delay(100);
@@ -838,15 +821,10 @@ std::array<float, 3> get_distance_new(int car_mode)
   if (distances[1] > START_SERVO_SCAN)
   {
     servo_override_active.store(true);
-    //  Serial.printf("Servo disabled ");
     return distances;
   }
   servo_override_active.store(false);
-
-  if (car_mode == 1)
-    add_angle = 0;
-  else
-    add_angle = 30;
+  int add_angle = (angle_offset_mode == 1) ? 0 : 30;
 
   Servo_1_Angle(120 + add_angle);
   delay(100);
@@ -941,6 +919,9 @@ void handleControl(unsigned long value)
 
   if (value != NEC_REPEAT_CODE) // servo2_button_held = value == SERVO_2_BUTTON_CODE;
   {
+    if (ir_reverse_active && value != 0xFF9867 && !stopIRReverse())
+      return;
+
     if (value == SERVO_2_BUTTON_CODE)
     {
       servo2_button_held = true;
@@ -950,13 +931,17 @@ void handleControl(unsigned long value)
       servo2_button_held = false;
     }
   }
+  else if (ir_reverse_active)
+  {
+    ir_reverse_last_signal_ms = millis();
+  }
 
   // Handle the commands
   Serial.printf("IR Code:  %#x\r\n", value);
 
   switch (value)
   {
-  case 0xffe21d:   // recieved the "MENU"
+  case 0xffe21d: // recieved the "MENU"
     Request_Emergency_Stop();
     Servo_2_Angle(90);
     break;
@@ -994,9 +979,9 @@ void handleControl(unsigned long value)
       const int motor_speed = ir_motor_speed.load();
       Motor_Move(-motor_speed, -motor_speed, -motor_speed, -motor_speed); // Back up
     }
-    delay(100);
-    Motor_Move(0, 0, 0, 0);
     xSemaphoreGive(xMutex_IR);
+    ir_reverse_active = true;
+    ir_reverse_last_signal_ms = millis();
     break;
   case 0xFFE01F: // Receive the number '|<<'
     ir_override_active.store(true);
@@ -1045,7 +1030,7 @@ void handleControl(unsigned long value)
       Serial.println("IR Mutex timed out waiting for IR mutex");
       servo2_button_held = false;
       return;
-    } 
+    }
     servo2_angle = 90;
     Servo_2_Angle(servo2_angle);
     Serial.println("setting servo 2 degress pointing level");
@@ -1073,7 +1058,6 @@ void handleControl(unsigned long value)
     photosensitive();
     break;
     //
-    
 
   case NEC_REPEAT_CODE: // NEC repeat frame while an IR button is held.
     if (servo2_button_held)
@@ -1274,7 +1258,6 @@ bool postDistanceReadings(const std::array<float, 3> &distances,
     return false;
   }
 
-  const char *url = "http://192.168.1.9/distance_api.php";
   JsonDocument payloadDocument;
   payloadDocument["apikey"] = DISTANCE_API_KEY;
   payloadDocument["left"] = String(distances[READ_LEFT], 2).toFloat();
@@ -1284,6 +1267,7 @@ bool postDistanceReadings(const std::array<float, 3> &distances,
   String payload;
   serializeJson(payloadDocument, payload);
 
+  const char *url = "http://192.168.1.9/distance_api.php";
   if (!http.begin(url))
   {
     Serial.println("Distance POST failed to initialize HTTP client");
@@ -1678,4 +1662,43 @@ bool cameraSetup(void)
 
   Serial.println("Camera initialization complete!");
   return true;
+}
+void Request_Emergency_Stop(void)
+{
+  ir_override_active.store(true);
+  if (motorEmergencyStopLatched.exchange(true, std::memory_order_relaxed))
+    return;
+
+  if (emergency_stop_task_handle != nullptr)
+    xTaskNotifyGive(emergency_stop_task_handle);
+}
+
+bool Restore_After_Emergency_Stop(void)
+{
+  ir_override_active.store(true);
+
+  if (xMutex_IR == nullptr ||
+      xSemaphoreTake(xMutex_IR, portMAX_DELAY) != pdTRUE)
+  {
+    Serial.println("Emergency stop restore could not acquire IR mutex");
+    return false;
+  }
+
+  Motor_Move(0, 0, 0, 0);
+  motorEmergencyStopLatched.store(false, std::memory_order_relaxed);
+  turn_signal_direction.store(TURN_SIGNAL_NONE);
+  ir_override_active.store(false);
+  xSemaphoreGive(xMutex_IR);
+  Serial.println("Emergency stop released; autonomous mode resumed");
+  return true;
+}
+void taskEmergencyStop(void *pvParameters)
+{
+  (void)pvParameters;
+  for (;;)
+  {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    Motor_Move(0, 0, 0, 0);
+    Serial.println("Emergency stop latched; IR remains active. Send the resume command to release.");
+  }
 }
