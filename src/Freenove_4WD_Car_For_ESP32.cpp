@@ -398,7 +398,8 @@ float get_Sonar(void)
 float get_Sonar(int position)
 {
   // todo  if pingtime=0 to retieve lastest vaild feom db
-  constexpr uint32_t minimum_ping_interval_ms = 60;
+ // constexpr uint32_t minimum_ping_interval_ms = 60;
+  constexpr uint32_t minimum_ping_interval_ms = 100;
   constexpr uint8_t maximum_ping_attempts = 5;
   static uint32_t last_ping_ms = 0;
   static bool has_pinged = false;

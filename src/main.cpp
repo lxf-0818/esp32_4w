@@ -729,10 +729,7 @@ std::array<float, 3> get_distance_new(int angle_offset_mode)
   delay(100);
   distances[1] = get_Sonar(0); // Get the data in the middle
   if (distances[1] >= START_SERVO_SCAN)
-  {
     servo_override_active.store(true);
-    delay(200); // WARNING without delay it causes pingTime =0
-  }
   else
   {
     servo_override_active.store(false);
