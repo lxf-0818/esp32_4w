@@ -13,9 +13,9 @@
 
 #define MOTOR_1_DIRECTION 1  // If the direction is reversed, change 1 to -1
 #define MOTOR_2_DIRECTION 1  // If the direction is reversed, change 1 to -1
-#define MOTOR_3_DIRECTION -1 // If the direction is reversed, change 1 to -1
+#define MOTOR_3_DIRECTION 1  // If the direction is reversed, change 1 to -1 replaced motor 2/11/2026 changed to 1
 #define MOTOR_4_DIRECTION -1 // If the direction is reversed, change 1 to -1
-//lxf
+// lxf
 #ifndef DISABLE_MOTORS
 #define DISABLE_MOTORS 0
 #endif
@@ -23,8 +23,8 @@
 #ifndef DISABLE_SERVOS
 #define DISABLE_SERVOS 0
 #endif
-#define START_SERVO_SCAN 55
-#define OBSTACLE_DISTANCE 60
+#define START_SERVO_SCAN 100
+#define OBSTACLE_DISTANCE 100
 #define OBSTACLE_DISTANCE_LOW 40
 #define READ_LEFT 0
 #define READ_CENTER 1

@@ -184,7 +184,6 @@ void Servo_Sweep(int servo_id, int angle_start, int angle_end)
 // A function to control the car motor
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed)
 {
-  // m1_speed -= 200,m2_speed -= 200,m3_speed -= 200, m4_speed -= 200;
 
   if (motor_move_mutex == nullptr ||
       xSemaphoreTake(motor_move_mutex, portMAX_DELAY) != pdTRUE)
@@ -376,7 +375,9 @@ void Ultrasonic_Setup(void)
   pinMode(PIN_SONIC_ECHO, INPUT);  // set echoPin to input mode
   digitalWrite(PIN_SONIC_TRIG, LOW);
 }
-float get_Sonar_original(void) 
+
+// Obtain ultrasonic distance data
+float get_Sonar(void)
 {
   unsigned long pingTime;
   float distance;
@@ -387,19 +388,23 @@ float get_Sonar_original(void)
   if (pingTime != 0)
     distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
   else
-    distance = MAX_DISTANCE;
+  {
+    distance = MAX_DISTANCE + 1;
+    Serial.printf("pingtime = 0 \n");
+  }
   return distance; // return the distance value
 }
-// Obtain ultrasonic distance data
+
 float get_Sonar(int position)
 {
- //position is used if pingtime=0 to retieve lastest vaild feom db
+  // todo  if pingtime=0 to retieve lastest vaild feom db
   constexpr uint32_t minimum_ping_interval_ms = 60;
   constexpr uint8_t maximum_ping_attempts = 5;
   static uint32_t last_ping_ms = 0;
   static bool has_pinged = false;
-
+  float distance;
   unsigned long pingTime = 0;
+
   for (uint8_t attempt = 0; attempt < maximum_ping_attempts && pingTime == 0; ++attempt)
   {
     if (has_pinged)
@@ -418,10 +423,10 @@ float get_Sonar(int position)
     digitalWrite(PIN_SONIC_TRIG, LOW);
 
     pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
-     if (pingTime == 0)   Serial.printf("pingtime = 0 %d\n", attempt);
+    if (pingTime == 0)
+      Serial.printf("pingtime = 0 %d\n", attempt);
   }
 
-  float distance;
   if (pingTime != 0)
   {
     distance = (float)pingTime * SOUND_VELOCITY / 2 / 10000; // calculate the distance according to the time
@@ -431,12 +436,8 @@ float get_Sonar(int position)
   else
   {
     Motor_Move(0, 0, 0, 0);
-    distance = MAX_DISTANCE+1.0;
-  }
-
-  if (distance < OBSTACLE_DISTANCE_LOW)
-  {
-    Motor_Move(0, 0, 0, 0);
+    delay(500);
+    distance = .01;
   }
 
   return distance; // return the distance value
