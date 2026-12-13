@@ -53,14 +53,32 @@ try {
                 END AS direction,
                 recorded_at
          FROM distance_readings
+         WHERE LEAST(left_cm, center_cm, right_cm) >= 1
          ORDER BY id DESC
          LIMIT 1'
     );
     $row = $statement->fetch(PDO::FETCH_ASSOC);
 
     if ($row === false) {
-        http_response_code(204);
-        exit;
+        $latestStatement = $pdo->query(
+            'SELECT id,
+                    LEAST(left_cm, center_cm, right_cm) AS distance,
+                    CASE
+                        WHEN left_cm <= center_cm AND left_cm <= right_cm THEN \'left\'
+                        WHEN center_cm <= right_cm THEN \'center\'
+                        ELSE \'right\'
+                    END AS direction,
+                    recorded_at
+             FROM distance_readings
+             ORDER BY id DESC
+             LIMIT 1'
+        );
+        $row = $latestStatement->fetch(PDO::FETCH_ASSOC);
+
+        if ($row === false) {
+            http_response_code(204);
+            exit;
+        }
     }
 
     respond(200, [

@@ -399,7 +399,7 @@ float get_Sonar(void)
   return distance; // return the distance value
 }
 
-static bool getLastResultDistance(float &distance)
+static bool getLastResultDistance(float &distance, uint64_t &id)
 {
   if (WiFi.status() != WL_CONNECTED)
   {
@@ -443,22 +443,40 @@ static bool getLastResultDistance(float &distance)
     return false;
   }
 
+  if (!document["id"].is<int>() && !document["id"].is<unsigned int>())
+  {
+    Serial.println("Last distance JSON is missing a numeric id");
+    return false;
+  }
+
   const float result = document["distance"].as<float>();
-  if (!std::isfinite(result) || result < 0 || result > MAX_DISTANCE)
+  const uint64_t resultId = document["id"].as<uint64_t>();
+  if (!std::isfinite(result) || result < 1.0f || result > MAX_DISTANCE)
   {
     Serial.println("Last distance value is out of range");
     return false;
   }
   else
-    Serial.printf("last result %.2f cm\n", result);
+    Serial.printf("last result id %llu: %.2f cm\n",
+                  static_cast<unsigned long long>(resultId), result);
 
   distance = result;
+  id = resultId;
   return true;
 }
 
+/**
+ * @brief Measures the distance to the nearest object using the ultrasonic sensor.
+ *
+ * Tries up to five echo measurements, with a minimum interval between pings.
+ * If no valid echo is received, it stops the motors and returns the latest
+ * database reading when available, or 0.01 cm as a fallback.
+ *
+ * @param position Reserved for the sonar measurement position.
+ * @return Distance to the object in centimeters.
+ */
 float get_Sonar(int position)
 {
-  // todo  if pingtime=0 to retieve lastest vaild feom db
  // constexpr uint32_t minimum_ping_interval_ms = 60;
   constexpr uint32_t minimum_ping_interval_ms = 100;
   constexpr uint8_t maximum_ping_attempts = 5;
@@ -499,7 +517,8 @@ float get_Sonar(int position)
   {
     Motor_Move(0, 0, 0, 0);
     delay(500);
-    if (!getLastResultDistance(distance))
+    uint64_t resultId = 0;
+    if (!getLastResultDistance(distance, resultId))
       distance = .01;
   }
 
