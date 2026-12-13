@@ -164,6 +164,21 @@ used by the endpoint. The isolated test fixture
 [`distance-settings-test-data.sql`](docs/distance-settings-test-data.sql)
 creates the test table and grants this account read access to it.
 
+To retrieve the most recently stored left, center, and right readings without
+the firmware's `after_id` cursor, deploy [`last_results.php`](last_results.php)
+to the same web directory and send a GET request:
+
+```sh
+curl.exe -i "http://192.168.1.9/last_results.php"
+```
+
+It returns JSON containing `id`, the lowest `distance`, its `direction`
+(`left`, `center`, or `right`), and `recorded_at` for the newest row. If there
+is a tie, the direction is chosen in left-center-right order. If there are no
+readings, it responds with HTTP 204. It uses the same `DB_HOST`, `DB_NAME`,
+`DB_READER_USER`, and `DB_READER_PASSWORD` environment variables as
+`latest_distance.php`.
+
 Verify the latest value with:
 
 ```sh

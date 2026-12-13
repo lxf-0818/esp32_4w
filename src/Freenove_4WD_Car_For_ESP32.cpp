@@ -1,5 +1,9 @@
 #include <Arduino.h>
 #include <atomic>
+#include <cmath>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
 #include "Freenove_4WD_Car_For_ESP32.h"
 #include "backup_test_distances.h"
 #include <PCF8574.h>
@@ -395,6 +399,63 @@ float get_Sonar(void)
   return distance; // return the distance value
 }
 
+static bool getLastResultDistance(float &distance)
+{
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    Serial.println("Last distance lookup skipped: WiFi is disconnected");
+    return false;
+  }
+
+  HTTPClient request;
+  request.setConnectTimeout(1000);
+  request.setTimeout(1000);
+  if (!request.begin("http://192.168.1.9/last_results.php"))
+  {
+    Serial.println("Last distance lookup failed to initialize HTTP client");
+    return false;
+  }
+
+  const int responseCode = request.GET();
+  if (responseCode != HTTP_CODE_OK)
+  {
+    Serial.printf("Last distance lookup failed with HTTP code: %d\n", responseCode);
+    request.end();
+    return false;
+  }
+
+  JsonDocument document;
+  const String payload = request.getString();
+  request.end();
+
+  const DeserializationError error = deserializeJson(document, payload);
+  if (error)
+  {
+    Serial.printf("Last distance JSON parse failed: %s\n", error.c_str());
+    return false;
+  }
+
+  if (!document["distance"].is<float>() &&
+      !document["distance"].is<double>() &&
+      !document["distance"].is<int>())
+  {
+    Serial.println("Last distance JSON is missing a numeric distance");
+    return false;
+  }
+
+  const float result = document["distance"].as<float>();
+  if (!std::isfinite(result) || result < 0 || result > MAX_DISTANCE)
+  {
+    Serial.println("Last distance value is out of range");
+    return false;
+  }
+  else
+    Serial.printf("last result %.2f cm\n", result);
+
+  distance = result;
+  return true;
+}
+
 float get_Sonar(int position)
 {
   // todo  if pingtime=0 to retieve lastest vaild feom db
@@ -438,7 +499,8 @@ float get_Sonar(int position)
   {
     Motor_Move(0, 0, 0, 0);
     delay(500);
-    distance = .01;
+    if (!getLastResultDistance(distance))
+      distance = .01;
   }
 
   return distance; // return the distance value

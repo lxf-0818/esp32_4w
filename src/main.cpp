@@ -279,6 +279,7 @@ void loop()
     msg = "1:clear"; // There are no obstacles around
     if (!moveIfAutonomous(drive_speed, drive_speed, drive_speed, drive_speed))
       return;
+
 #ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
 #endif
@@ -298,16 +299,24 @@ void loop()
         if (!moveIfAutonomous(-1000, -1000, -1000, -1000))
           return;
       }
-      else if (distance_wide[0] < distance_wide[2]) // There is also an obstacle on the left
+      else if (distance_wide[0] < distance_wide[2]) // && distance_wide[2] < OBSTACLE_DISTANCE)
       {
         msg = "2: obstacle on the left";
         if (!moveIfAutonomous(2000, 2000, -2000, -2000))
           return;
+      //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -drive_speed, -drive_speed, drive_speed, drive_speed, 4);
       }
-      else if (distance_wide[0] >= distance_wide[2]) // There is also an obstacle on the right
+      else if (distance_wide[0] >= distance_wide[2]) // && distance_wide[1] < OBSTACLE_DISTANCE_LOW)
       {
         msg = "2: obstacle on the right";
         if (!moveIfAutonomous(-2000, -2000, 2000, 2000))
+          return;
+        //performAutonomousTurn(TURN_SIGNAL_LEFT, drive_speed, drive_speed, -drive_speed, -drive_speed, 3);
+      }
+      else
+      {
+        msg = "2:clear"; // There are no obstacles around
+        if (!moveIfAutonomous(drive_speed, drive_speed, drive_speed, drive_speed))
           return;
       }
 

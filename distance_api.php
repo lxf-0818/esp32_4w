@@ -46,9 +46,9 @@ foreach (['left', 'center', 'right'] as $field) {
     }
 
     $distance = (float) $input[$field];
-  //  if (!is_finite($distance) || $distance < 0 || $distance >= 300) {
-  //      respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
-  //  }
+    if (!is_finite($distance) || $distance < 0 || $distance >= 300) {
+       respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
+    }
     $distances[$field] = $distance;
 }
 
