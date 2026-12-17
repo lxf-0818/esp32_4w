@@ -50,3 +50,14 @@ Calls such as `pca9685.setToFrequency(...)` and `pca9685.setChannelPulseWidth(..
 
 gpio
 ![alt text](image.png)
+
+    // For row 7,
+    // the center value (56.73) was below the obstacle threshold, so the old code called
+    //`get_distance_new(2, reg_test)` again. That fetched row 8 immediately and used it as
+    // the “wide scan,” so row 7 never got its own action message.
+
+    // Now, when `reg_test` is true, `distance_wide` reuses the current row.
+    // Row 7 gets evaluated once, then the next loop iteration reads row 8 and
+    // evaluates that one. When `reg_test` is false, the real sonar path still performs
+    // its second scan. This change is in `loop()`.
+    // A replay row already contains all three directions; don't consume the next row.

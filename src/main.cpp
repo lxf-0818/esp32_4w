@@ -43,7 +43,7 @@
 #include "camera_pins.h"
 
 #define RECV_PIN 0 // Infrared receiving pin
-#define POST_DST
+// #define POST_DST
 #define USE_MYSQL_DISTANCE_STEERING 0
 #ifndef DISTANCE_API_KEY
 #define DISTANCE_API_KEY "foo"
@@ -61,7 +61,7 @@
 #define SSD_ADDR 0x3c
 #define STOP 0
 
-// #define REGRESS_TEST
+//] #define REGRESS_TEST
 
 // global vars
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
@@ -87,7 +87,6 @@ constexpr uint32_t REVERSE_DURATION_MS = 700;
 constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
 constexpr uint32_t MYSQL_DISTANCE_POLL_MS = 500;
-const char *url = "http://192.168.1.9/truncate_distance.php";
 bool ssd_available = false;
 SemaphoreHandle_t xMutex_IR;
 QueueHandle_t buzzer_alert_queue = nullptr;
@@ -125,6 +124,12 @@ struct BuzzerAlertRequest
   int beat;
   int rebeat;
 };
+struct DistanceScanResult
+{
+  std::array<float, 3> distances;
+  int attempts;
+  int pingFailed;
+};
 float distance[3];
 int get_Photosensitive(void);
 void taskLedStrip(void *pvParameters);
@@ -141,7 +146,7 @@ bool setAutonomousServoAngles(float angle, bool set_second_servo = false);
 bool moveIfAutonomous(int m1_speed, int m2_speed, int m3_speed, int m4_speed);
 void turn(int direction);
 bool postDistanceReadings(const std::array<float, 3> &distances,
-                          std::string extra = "");
+                          std::string extra = "", int fails = 0);
 String performHttpGet(const char *url);
 bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id);
 void runMysqlDistanceSteering();
@@ -153,7 +158,7 @@ int get_Photosensitive(void);
 std::array<float, 3> Servo_Sweep();
 bool readDistancefromMySQL(std::array<float, 3> &distances);
 void ClientConnected();
-std::array<float, 3> get_distance_new(int car_mode);
+DistanceScanResult get_distance_new(int car_mode, bool regressTest = false);
 
 std::array<float, 3> get_distance(int angle_offset_mode);
 #define WIFI_STA WIFI_MODE_STA
@@ -161,7 +166,6 @@ void WiFi_Setup_STA(void);
 void photosensitive();
 void flashSSD(const std::array<float, 3> &distance);
 bool checkSSD();
-float get_Sonar(int position);
 float get_Sonar();
 
 HTTPClient http;
@@ -183,6 +187,7 @@ void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
   pinMode(LED_BUILTIN, OUTPUT);
+  const char *url = "http://192.168.1.9/truncate.php";
 
   xMutex_IR = xSemaphoreCreateMutex();
   if (xMutex_IR == NULL)
@@ -245,7 +250,7 @@ void setup()
   ssd_available = checkSSD();
   ir_override_active.store(true); // park mode
 
-  if (get_Sonar(1) < START_SERVO_SCAN)
+  if (get_Sonar(1).distance < START_SERVO_SCAN)
     servo_override_active.store(true);
   else
     servo_override_active.store(false);
@@ -261,6 +266,13 @@ void setup()
 void loop()
 {
   //  ClientConnected();
+// #define REG_TEST
+#ifdef REG_TEST
+  bool reg_test = 1;
+#else
+  bool reg_test = 0;
+#define POST_DST
+#endif
 
   std::string msg;
   if (ir_override_active.load())
@@ -270,48 +282,58 @@ void loop()
   }
   const int drive_speed = ir_motor_speed.load();
   const int turn_speed = drive_speed - 1000;
+  const int backup_speed = drive_speed - 1000;
 
-  const auto distance = get_distance_new(1);
-
+  const auto distance_result = get_distance_new(1, reg_test);
+  const auto &distance = distance_result.distances;
+  const auto &attempts = distance_result.attempts;
+  const auto &failedAttempts = distance_result.pingFailed;
   // only the center is measured  when distance > 100cm
-  if (distance[1] > OBSTACLE_DISTANCE) // There is no obstacle within 60cm of the front of the car
+  if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 60cm of the front of the car
   {
     msg = "1:clear"; // There are no obstacles around
     if (!moveIfAutonomous(drive_speed, drive_speed, drive_speed, drive_speed))
       return;
 
 #ifdef POST_DST
-    postDistanceReadings(std::array<float, 3>{{distance[0], distance[1], distance[2]}}, msg);
+    postDistanceReadings(std::array<float, 3>{{distance[READ_LEFT], distance[READ_CENTER], distance[READ_RIGHT]}},
+                         msg,failedAttempts);
+#else
+    Serial.printf("%s\n", msg.c_str());
 #endif
     delay(20);
   }
   else
   {
-    const auto distance_wide = get_distance_new(2);
 
-    if (distance_wide[1] < OBSTACLE_DISTANCE) // There is an obstacle ahead
+    const auto distance_wide_result = reg_test ? distance_result : get_distance_new(2, reg_test);
+    const auto &distance_wide = distance_wide_result.distances;
+
+    // const auto distance_wide = get_distance_new(2, reg_test);
+
+    if (distance_wide[READ_CENTER] < OBSTACLE_DISTANCE) // There is an obstacle ahead
     {
-      Motor_Move(STOP, STOP, STOP, STOP); // Stop the car to judge the situation
+      Motor_Move(STOP, STOP, STOP, STOP); // to judge the situation
 
       if (distance_wide[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
       {
         msg = "2:too close to the obstacle";
-        if (!moveIfAutonomous(-1000, -1000, -1000, -1000))
+        if (!moveIfAutonomous(-backup_speed, -backup_speed, -backup_speed, -backup_speed))
           return;
       }
-      else if (distance_wide[0] < distance_wide[2]) // && distance_wide[2] < OBSTACLE_DISTANCE)
+      else if (distance_wide[READ_LEFT] < distance_wide[READ_RIGHT]) // && distance_wide[READ_LEFT] < OBSTACLE_DISTANCE)
       {
         msg = "2: obstacle on the left";
-        if (!moveIfAutonomous(2000, 2000, -2000, -2000))
+        if (!moveIfAutonomous(drive_speed, drive_speed, -drive_speed, -drive_speed))
           return;
-      //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -drive_speed, -drive_speed, drive_speed, drive_speed, 4);
+        //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -drive_speed, -drive_speed, drive_speed, drive_speed, 4);
       }
-      else if (distance_wide[0] >= distance_wide[2]) // && distance_wide[1] < OBSTACLE_DISTANCE_LOW)
+      else if (distance_wide[READ_LEFT] >= distance_wide[READ_RIGHT]) // && distance_wide[READ_RIGHT] < OBSTACLE_DISTANCE)
       {
         msg = "2: obstacle on the right";
-        if (!moveIfAutonomous(-2000, -2000, 2000, 2000))
+        if (!moveIfAutonomous(-drive_speed, -drive_speed, drive_speed, drive_speed))
           return;
-        //performAutonomousTurn(TURN_SIGNAL_LEFT, drive_speed, drive_speed, -drive_speed, -drive_speed, 3);
+        // performAutonomousTurn(TURN_SIGNAL_LEFT, drive_speed, drive_speed, -drive_speed, -drive_speed, 3);
       }
       else
       {
@@ -321,7 +343,12 @@ void loop()
       }
 
 #ifdef POST_DST
-      postDistanceReadings(std::array<float, 3>{{distance_wide[0], distance_wide[1], distance_wide[2]}}, msg);
+      postDistanceReadings(std::array<float,
+                                      3>{{distance_wide[READ_LEFT],
+                                          distance_wide[READ_CENTER], distance_wide[READ_RIGHT]}},
+                           msg,failedAttempts);
+#else
+      Serial.printf("%s\n", msg.c_str());
 #endif
       delay(200);
     }
@@ -428,8 +455,8 @@ void loop_save()
  *
  * IR override indication takes priority: the strip is solid red while the
  * motors are stopped and blinks red while they are moving. Otherwise, the task
- * displays turn signals with rear brake lights, or the default rainbow
- * animation when no turn signal is active.
+ * briefly flashes all LEDs red on a failed sonar ping, then displays turn
+ * signals with rear brake lights or the default rainbow animation.
  *
  * @param pvParameters Pointer to the LED task delay in milliseconds.
  */
@@ -442,12 +469,31 @@ void taskLedStrip(void *pvParameters)
   bool was_override_active = false;
   bool was_override_blink_on = false;
   bool was_override_stopped = false;
+  bool was_sonar_flash_active = false;
+  uint32_t sonar_flash_started_ms = 0;
+  constexpr uint32_t SONAR_FAILURE_FLASH_MS = 500;
 
   for (;;)
   {
+    if (sonarPingFailureFlashRequested.exchange(false))
+    {
+      sonar_flash_started_ms = millis();
+      was_sonar_flash_active = true;
+    }
+    const bool sonar_flash_ended = was_sonar_flash_active &&
+                                   millis() - sonar_flash_started_ms >= SONAR_FAILURE_FLASH_MS;
+    if (sonar_flash_ended)
+      was_sonar_flash_active = false;
+
     const bool override_active = ir_override_active.load();
     const int turn_direction = turn_signal_direction.load();
-    if (override_active)
+    if (was_sonar_flash_active)
+    {
+      for (int i = 0; i < LEDS_COUNT; i++)
+        strip.setLedColorData(i, 0xFF0000);
+      strip.show();
+    }
+    else if (override_active)
     {
       const bool motors_stopped = turnBreakLights.load();
       const bool blink_on = (millis() / TURN_SIGNAL_BLINK_MS) % 2 == 0;
@@ -456,7 +502,8 @@ void taskLedStrip(void *pvParameters)
         strip.setLedColorData(i, color);
 
       if (!was_override_active || motors_stopped != was_override_stopped ||
-          (!motors_stopped && blink_on != was_override_blink_on))
+          (!motors_stopped && blink_on != was_override_blink_on) ||
+          sonar_flash_ended)
         strip.show();
       was_override_blink_on = blink_on;
       was_override_stopped = motors_stopped;
@@ -602,7 +649,7 @@ std::array<float, 3> Servo_Sweep()
 
   Servo_1_Angle(90);
   delay(300);
-  distances[READ_CENTER] = get_Sonar(1);
+  distances[READ_CENTER] = get_Sonar(1).distance;
   if (distances[READ_CENTER] < OBSTACLE_DISTANCE_LOW)
   {
     Motor_Move(0, 0, 0, 0);
@@ -617,7 +664,7 @@ std::array<float, 3> Servo_Sweep()
   {
     Servo_1_Angle(i);
     delay(350);
-    const float reading = get_Sonar(1);
+    const float reading = get_Sonar(1).distance;
     if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
       distances[READ_RIGHT] = reading;
@@ -633,7 +680,7 @@ std::array<float, 3> Servo_Sweep()
   {
     Servo_1_Angle(i);
     delay(350);
-    const float reading = get_Sonar(1);
+    const float reading = get_Sonar(1).distance;
     Serial.printf("right Angle: %d, distance: %.2f cm\n ", i, reading);
     if (reading >= 0 && reading != SONAR_TIMEOUT_DISTANCE)
     {
@@ -671,7 +718,7 @@ static float get_minimum_sonar(float stop_distance)
   bool stop_applied = false;
   for (float &reading : readings)
   {
-    reading = get_Sonar(1);
+    reading = get_Sonar(1).distance;
     if (!stop_applied && reading < stop_distance)
       stop_applied = moveIfAutonomous(0, 0, 0, 0);
 
@@ -730,37 +777,61 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   return distances;
 }
 // Get distance values for different angles
-std::array<float, 3> get_distance_new(int angle_offset_mode)
+DistanceScanResult get_distance_new(int angle_offset_mode, bool regressTest)
 {
-  std::array<float, 3> distances = {.97, .98, .99};
+  DistanceScanResult result{{.97f, .98f, .99f}, 0, 0};
+  if (!regressTest)
+  {
+    Servo_1_Angle(90);
+    delay(100);
+    const SonarReading center_reading = get_Sonar(0);
+    result.distances[1] = center_reading.distance; // Get the data in the middle
+    result.attempts += center_reading.attempts;
+    result.pingFailed += center_reading.attemptsFailed;
+    if (result.distances[1] >= START_SERVO_SCAN)
+      servo_override_active.store(true);
+    else
+    {
+      servo_override_active.store(false);
+      int add_angle = (angle_offset_mode == 1) ? 0 : 30;
 
-  Servo_1_Angle(90);
-  delay(100);
-  distances[1] = get_Sonar(0); // Get the data in the middle
-  if (distances[1] >= START_SERVO_SCAN)
-    servo_override_active.store(true);
+      Servo_1_Angle(120 + add_angle);
+      delay(100);
+      const SonarReading left_reading = get_Sonar(0);
+      result.distances[0] = left_reading.distance; // Get the data on the left
+      result.attempts += left_reading.attempts;
+      result.pingFailed += left_reading.attemptsFailed;
+
+      Servo_1_Angle(60 - add_angle);
+      delay(100);
+      const SonarReading right_reading = get_Sonar(0);
+      result.distances[2] = right_reading.distance; // Get the data on the right
+      result.attempts += right_reading.attempts;
+      result.pingFailed += right_reading.attemptsFailed;
+    }
+  }
   else
   {
-    servo_override_active.store(false);
-    int add_angle = (angle_offset_mode == 1) ? 0 : 30;
-
-    Servo_1_Angle(120 + add_angle);
-    delay(100);
-    distances[0] = get_Sonar(0); // Get the data on the left
-
-    Servo_1_Angle(60 - add_angle);
-    delay(100);
-    distances[2] = get_Sonar(0); // Get the data on the right
+    static uint64_t last_read_id = 0;
+    Serial.printf("last id %d\n", last_read_id);
+    if (!getMysqlDistances(result.distances, last_read_id))
+    {
+      turn_signal_direction.store(TURN_SIGNAL_NONE);
+      moveIfAutonomous(0, 0, 0, 0);
+      ESP.restart();
+    }
+    delay(200);
   }
 
 #define TRACE
 #ifdef TRACE
   Serial.printf("trace enabled ");
-  Serial.printf("left %f ", distances[READ_LEFT]);
-  Serial.printf("center %f ", distances[READ_CENTER]);
-  Serial.printf("right %f \n", distances[READ_RIGHT]);
+  Serial.printf("left %f ", result.distances[READ_LEFT]);
+  Serial.printf("center %f ", result.distances[READ_CENTER]);
+  Serial.printf("right %f \n", result.distances[READ_RIGHT]);
+  Serial.printf("attempts %d fails %d \n", result.attempts , result.pingFailed);
 #endif
-  return distances;
+  return result;
 }
 /**
  * @brief Sets servo angles unless manual IR control has taken over.
@@ -1067,14 +1138,16 @@ void WiFi_Setup_STA(void)
 }
 
 /**
- * @brief Posts the three sonar readings to the distance endpoint.
+ * @brief Reads the next unread distance row from the database endpoint.
  *
- * Sends the readings as a JSON POST request when Wi-Fi is connected.
+ * The endpoint returns at most one row after last_read_id. The cursor advances
+ * only after a valid row has been received and validated.
  *
  * @param distances Readings in centimeters, indexed by READ_LEFT, READ_CENTER,
  *                  and READ_RIGHT.
- * @return true if the endpoint returns a successful HTTP status; false if
- *         Wi-Fi, client initialization, or the HTTP request fails.
+ * @param last_read_id ID of the last successfully read row.
+ * @return true if one valid row is returned; false if no row is available or
+ *         the request or response is invalid.
  */
 bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
 {
@@ -1087,7 +1160,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
   char after_id[21];
   snprintf(after_id, sizeof(after_id), "%llu",
            static_cast<unsigned long long>(last_read_id));
-  // Serial.printf("row %s\n", after_id);
+  Serial.printf("row %s\n", after_id);
   const String endpoint = String("http://192.168.1.9/latest_distance.php?after_id=") + after_id;
 
   if (!http.begin(endpoint))
@@ -1165,7 +1238,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
 }
 
 bool postDistanceReadings(const std::array<float, 3> &distances,
-                          std::string extra)
+                          std::string extra,int fails)
 {
   if (WiFi.status() != WL_CONNECTED)
   {
@@ -1228,7 +1301,6 @@ String performHttpGet(const char *url)
     Serial.printf("HTTP GET failed %s with code: %d\n", url, httpResponseCode);
     if (httpResponseCode < 0)
     {
-
       ESP.restart();
     }
   }

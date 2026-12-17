@@ -11,10 +11,10 @@
 #define PCA9685_ADDRESS 0x5F
 #endif
 
-#define MOTOR_1_DIRECTION 1  // If the direction is reversed, change 1 to -1
-#define MOTOR_2_DIRECTION 1  // If the direction is reversed, change 1 to -1
-#define MOTOR_3_DIRECTION 1  // If the direction is reversed, change 1 to -1 replaced motor 2/11/2026 changed to 1
-#define MOTOR_4_DIRECTION -1 // If the direction is reversed, change 1 to -1
+#define MOTOR_1_DIRECTION 1 // If the direction is reversed, change 1 to -1
+#define MOTOR_2_DIRECTION 1 // If the direction is reversed, change 1 to -1
+#define MOTOR_3_DIRECTION 1 // If the direction is reversed, change 1 to -1 replaced 2/11/2026 changed to 1
+#define MOTOR_4_DIRECTION 1 // If the direction is reversed, change 1 to -1  replaced 12/15
 // lxf
 #ifndef DISABLE_MOTORS
 #define DISABLE_MOTORS 0
@@ -39,6 +39,7 @@ void Servo_2_Angle(float angle);                                         // Set 
 void Servo_Sweep(int servo_id, int angle_start, int angle_end);          // Servo sweep function;
 void Motor_Move(int m1_speed, int m2_speed, int m3_speed, int m4_speed); // A function to control the car motor
 extern std::atomic<bool> motorEmergencyStopLatched;
+extern std::atomic<bool> sonarPingFailureFlashRequested;
 void Request_Emergency_Stop(void);                                  // Trigger the latched motor stop from software
 bool Restore_After_Emergency_Stop(void);                            // Clear the stop latch and resume autonomous control
 void Motor_Turn_Left(int speed, unsigned long duration_ms);         // Pivot left; tune duration_ms for a 180-degree turn
@@ -60,5 +61,12 @@ int get_Photosensitive(void);    // Gets the photosensitive resistance value
 /////////////////////Ultrasonic drive area/////////////////////////////////
 void Ultrasonic_Setup(void); // Ultrasonic initialization
 // float Get_Sonar(void);       // Obtain ultrasonic distance data
+struct SonarReading
+{
+  float distance;
+  uint8_t attempts;       // Number of ultrasonic measurements made.
+  uint8_t attemptsFailed; // Number of ultrasonic measurements failed.
+};
+SonarReading get_Sonar(int position);
 
 #endif

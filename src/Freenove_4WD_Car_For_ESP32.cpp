@@ -5,8 +5,11 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include "Freenove_4WD_Car_For_ESP32.h"
+
 #include "backup_test_distances.h"
 #include <PCF8574.h>
+void requestBuzzerAlert(int beat, int rebeat);
+
 
 ////////////////////PCF8574 drive area//////////////////////////////
 #define PCF8574_ADDRESS 0x20 // Tracking module IIC address
@@ -56,6 +59,7 @@ void Track_Read(void)
 
 PCA9685 pca9685; // Instantiate a PCA9685 object
 std::atomic<bool> motorEmergencyStopLatched{false};
+std::atomic<bool> sonarPingFailureFlashRequested{false};
 static SemaphoreHandle_t motor_move_mutex = nullptr;
 
 // PCA9685 initialization
@@ -473,19 +477,21 @@ static bool getLastResultDistance(float &distance, uint64_t &id)
  * database reading when available, or 0.01 cm as a fallback.
  *
  * @param position Reserved for the sonar measurement position.
- * @return Distance to the object in centimeters.
+ * @return Distance to the object in centimeters and number of sonar attempts.
  */
-float get_Sonar(int position)
+SonarReading get_Sonar(int position)
 {
- // constexpr uint32_t minimum_ping_interval_ms = 60;
-  constexpr uint32_t minimum_ping_interval_ms = 100;
+  (void)position; // used for overload 
+  //todo add 
+  constexpr uint32_t minimum_ping_interval_ms = 60;
   constexpr uint8_t maximum_ping_attempts = 5;
   static uint32_t last_ping_ms = 0;
   static bool has_pinged = false;
   float distance;
   unsigned long pingTime = 0;
-
-  for (uint8_t attempt = 0; attempt < maximum_ping_attempts && pingTime == 0; ++attempt)
+  uint8_t fails = 0;
+  uint8_t attempts;
+  for (attempts = 0; attempts < maximum_ping_attempts && pingTime == 0; ++attempts)
   {
     if (has_pinged)
     {
@@ -504,7 +510,12 @@ float get_Sonar(int position)
 
     pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
     if (pingTime == 0)
-      Serial.printf("pingtime = 0 %d\n", attempt);
+    {
+      Serial.printf("pingtime = 0 %u\n", static_cast<unsigned>(attempts + 1));
+      sonarPingFailureFlashRequested.store(true);
+    //  requestBuzzerAlert(5,1);
+      fails++;
+    }
   }
 
   if (pingTime != 0)
@@ -521,6 +532,6 @@ float get_Sonar(int position)
     if (!getLastResultDistance(distance, resultId))
       distance = .01;
   }
-
-  return distance; // return the distance value
+  Serial.printf("attempts %d fails %d\n", attempts,fails);
+  return {distance, attempts,fails};
 }

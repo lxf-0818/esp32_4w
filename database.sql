@@ -9,14 +9,18 @@ CREATE TABLE IF NOT EXISTS distance_readings_test (
   left_cm DECIMAL(6, 2) NOT NULL,
   center_cm DECIMAL(6, 2) NOT NULL,
   right_cm DECIMAL(6, 2) NOT NULL,
-  expected_action VARCHAR(100) NOT NULL,
+  extra VARCHAR(100) NOT NULL,
   recorded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id)
 );
 
 ALTER TABLE distance_readings_test
-  ADD COLUMN IF NOT EXISTS expected_action VARCHAR(100) NOT NULL
+  ADD COLUMN IF NOT EXISTS extra VARCHAR(100) NOT NULL
   AFTER right_cm;
+
+ALTER TABLE distance_readings
+  ADD COLUMN IF NOT EXISTS attempts INT NOT NULL
+  AFTER extra;  
 
 CREATE USER IF NOT EXISTS 'esp32_writer'@'127.0.0.1'
   IDENTIFIED BY 'REPLACE_WITH_A_LONG_RANDOM_PASSWORD';
