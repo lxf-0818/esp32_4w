@@ -41,14 +41,23 @@ if (!isset($input['apikey']) || !is_string($input['apikey']) ||
 
 $distances = [];
 foreach (['left', 'center', 'right'] as $field) {
-    if (!array_key_exists($field, $input) || !is_numeric($input[$field])) {
+    if (!array_key_exists($field, $input)) {
         respond(400, ['error' => 'invalid_distance', 'field' => $field]);
     }
 
-    $distance = (float) $input[$field];
-    if (!is_finite($distance) || $distance < 0 || $distance >= 300) {
-       respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
+    $value = $input[$field];
+    $isHexInteger = is_string($value) &&
+        preg_match('/\A0[xX][0-9a-fA-F]+\z/', $value) === 1;
+    if (!$isHexInteger && !is_numeric($value)) {
+        respond(400, ['error' => 'invalid_distance', 'field' => $field]);
     }
+
+    $distance = $isHexInteger
+        ? (float) hexdec(substr($value, 2))
+        : (float) $value;
+    // if (!is_finite($distance) || $distance < 0 || $distance >= 300) {
+    //     respond(400, ['error' => 'distance_out_of_range', 'field' => $field]);
+    // }
     $distances[$field] = $distance;
 }
 
@@ -63,6 +72,11 @@ if (!is_string($extra)) {
 }
 if (strlen($extra) > 255) {
     respond(400, ['error' => 'extra_too_long']);
+}
+
+$stats = filter_var($input['stats'] ?? 0, FILTER_VALIDATE_INT);
+if ($stats === false || $stats < 0) {
+    respond(400, ['error' => 'invalid_stats']);
 }
 $dbHost = "localhost";
 $dbName ="esp32_car";
@@ -93,14 +107,15 @@ try {
     );
 
     $statement = $pdo->prepare(
-        'INSERT INTO distance_readings (left_cm, center_cm, right_cm, extra)
-         VALUES (:left_cm, :center_cm, :right_cm, :extra)'
+        'INSERT INTO distance_readings (left_cm, center_cm, right_cm, extra, stats)
+         VALUES (:left_cm, :center_cm, :right_cm, :extra, :stats)'
     );
     $statement->execute([
         ':left_cm' => $distances['left'],
         ':center_cm' => $distances['center'],
         ':right_cm' => $distances['right'],
         ':extra' => $extra,
+        ':stats' => $stats,
     ]);
 
     respond(201, ['status' => 'saved', 'id' => (int) $pdo->lastInsertId()]);

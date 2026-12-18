@@ -10,7 +10,6 @@
 #include <PCF8574.h>
 void requestBuzzerAlert(int beat, int rebeat);
 
-
 ////////////////////PCF8574 drive area//////////////////////////////
 #define PCF8574_ADDRESS 0x20 // Tracking module IIC address
 #define PCF8574_SDA 13       // Define the SDA pin number
@@ -472,7 +471,7 @@ static bool getLastResultDistance(float &distance, uint64_t &id)
 /**
  * @brief Measures the distance to the nearest object using the ultrasonic sensor.
  *
- * Tries up to five echo measurements, with a minimum interval between pings.
+ * Tries up to 3 echo measurements, with a minimum interval between pings.
  * If no valid echo is received, it stops the motors and returns the latest
  * database reading when available, or 0.01 cm as a fallback.
  *
@@ -481,10 +480,10 @@ static bool getLastResultDistance(float &distance, uint64_t &id)
  */
 SonarReading get_Sonar(int position)
 {
-  (void)position; // used for overload 
-  //todo add 
+  (void)position; // used to overload
+  // todo add
   constexpr uint32_t minimum_ping_interval_ms = 60;
-  constexpr uint8_t maximum_ping_attempts = 5;
+  constexpr uint8_t maximum_ping_attempts = 3;
   static uint32_t last_ping_ms = 0;
   static bool has_pinged = false;
   float distance;
@@ -511,9 +510,10 @@ SonarReading get_Sonar(int position)
     pingTime = pulseIn(PIN_SONIC_ECHO, HIGH, SONIC_TIMEOUT); // Wait for the echo pulse and measure its duration
     if (pingTime == 0)
     {
-      Serial.printf("pingtime = 0 %u\n", static_cast<unsigned>(attempts + 1));
+      Motor_Move(0, 0, 0, 0);
+     // Serial.printf("pingtime = 0 %u\n", static_cast<unsigned>(attempts + 1));
       sonarPingFailureFlashRequested.store(true);
-    //  requestBuzzerAlert(5,1);
+      //  requestBuzzerAlert(5,1);
       fails++;
     }
   }
@@ -532,6 +532,5 @@ SonarReading get_Sonar(int position)
     if (!getLastResultDistance(distance, resultId))
       distance = .01;
   }
-  Serial.printf("attempts %d fails %d\n", attempts,fails);
-  return {distance, attempts,fails};
+  return {distance, attempts, fails};
 }

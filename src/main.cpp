@@ -187,7 +187,6 @@ void setup()
 {
   Serial.begin(115200); // Monitor_speed = 115200  (put in platformio.h)
   pinMode(LED_BUILTIN, OUTPUT);
-  const char *url = "http://192.168.1.9/truncate.php";
 
   xMutex_IR = xSemaphoreCreateMutex();
   if (xMutex_IR == NULL)
@@ -247,6 +246,9 @@ void setup()
     requestBuzzerAlert(1, 1);
 
   WiFi_Setup_STA();
+  const char *url = "http://192.168.1.9/truncate.php";
+  performHttpGet(url);
+
   ssd_available = checkSSD();
   ir_override_active.store(true); // park mode
 
@@ -282,12 +284,13 @@ void loop()
   }
   const int drive_speed = ir_motor_speed.load();
   const int turn_speed = drive_speed - 1000;
-  const int backup_speed = drive_speed - 1000;
+  const int slowDown_speed = drive_speed; //- 1000;
 
   const auto distance_result = get_distance_new(1, reg_test);
   const auto &distance = distance_result.distances;
   const auto &attempts = distance_result.attempts;
   const auto &failedAttempts = distance_result.pingFailed;
+
   // only the center is measured  when distance > 100cm
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 60cm of the front of the car
   {
@@ -297,7 +300,7 @@ void loop()
 
 #ifdef POST_DST
     postDistanceReadings(std::array<float, 3>{{distance[READ_LEFT], distance[READ_CENTER], distance[READ_RIGHT]}},
-                         msg,failedAttempts);
+                         msg, failedAttempts);
 #else
     Serial.printf("%s\n", msg.c_str());
 #endif
@@ -305,53 +308,47 @@ void loop()
   }
   else
   {
-
     const auto distance_wide_result = reg_test ? distance_result : get_distance_new(2, reg_test);
     const auto &distance_wide = distance_wide_result.distances;
 
-    // const auto distance_wide = get_distance_new(2, reg_test);
+    Motor_Move(STOP, STOP, STOP, STOP); // to judge the situation
 
-    if (distance_wide[READ_CENTER] < OBSTACLE_DISTANCE) // There is an obstacle ahead
+    if (distance_wide[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
     {
-      Motor_Move(STOP, STOP, STOP, STOP); // to judge the situation
-
-      if (distance_wide[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
-      {
-        msg = "2:too close to the obstacle";
-        if (!moveIfAutonomous(-backup_speed, -backup_speed, -backup_speed, -backup_speed))
-          return;
-      }
-      else if (distance_wide[READ_LEFT] < distance_wide[READ_RIGHT]) // && distance_wide[READ_LEFT] < OBSTACLE_DISTANCE)
-      {
-        msg = "2: obstacle on the left";
-        if (!moveIfAutonomous(drive_speed, drive_speed, -drive_speed, -drive_speed))
-          return;
-        //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -drive_speed, -drive_speed, drive_speed, drive_speed, 4);
-      }
-      else if (distance_wide[READ_LEFT] >= distance_wide[READ_RIGHT]) // && distance_wide[READ_RIGHT] < OBSTACLE_DISTANCE)
-      {
-        msg = "2: obstacle on the right";
-        if (!moveIfAutonomous(-drive_speed, -drive_speed, drive_speed, drive_speed))
-          return;
-        // performAutonomousTurn(TURN_SIGNAL_LEFT, drive_speed, drive_speed, -drive_speed, -drive_speed, 3);
-      }
-      else
-      {
-        msg = "2:clear"; // There are no obstacles around
-        if (!moveIfAutonomous(drive_speed, drive_speed, drive_speed, drive_speed))
-          return;
-      }
+      msg = "2:too close to the obstacle";
+      if (!moveIfAutonomous(-slowDown_speed, -slowDown_speed, -slowDown_speed, -slowDown_speed))
+        return;
+    }
+    else if (distance_wide[READ_LEFT] < distance_wide[READ_RIGHT]) // && distance_wide[READ_LEFT] < OBSTACLE_DISTANCE)
+    {
+      msg = "2: obstacle on the left";
+      if (!moveIfAutonomous(slowDown_speed, slowDown_speed, -slowDown_speed, -slowDown_speed))
+        return;
+      //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -slowDown_speed, -slowDown_speed, slowDown_speed, slowDown_speed, 4);
+    }
+    else if (distance_wide[READ_LEFT] >= distance_wide[READ_RIGHT]) // && distance_wide[READ_RIGHT] < OBSTACLE_DISTANCE)
+    {
+      msg = "2: obstacle on the right";
+      if (!moveIfAutonomous(-slowDown_speed, -slowDown_speed, slowDown_speed, slowDown_speed))
+        return;
+      // performAutonomousTurn(TURN_SIGNAL_LEFT, slowDown_speed, slowDown_speed, -slowDown_speed, -slowDown_speed, 3);
+    }
+    else
+    {
+      msg = "2:clear"; // There are no obstacles around
+      if (!moveIfAutonomous(slowDown_speed, slowDown_speed, slowDown_speed, slowDown_speed))
+        return;
+    }
 
 #ifdef POST_DST
-      postDistanceReadings(std::array<float,
-                                      3>{{distance_wide[READ_LEFT],
-                                          distance_wide[READ_CENTER], distance_wide[READ_RIGHT]}},
-                           msg,failedAttempts);
+    postDistanceReadings(std::array<float,
+                                    3>{{distance_wide[READ_LEFT],
+                                        distance_wide[READ_CENTER], distance_wide[READ_RIGHT]}},
+                         msg, failedAttempts);
 #else
-      Serial.printf("%s\n", msg.c_str());
+    Serial.printf("%s\n", msg.c_str());
 #endif
-      delay(200);
-    }
+    delay(200);
   }
 }
 
@@ -777,6 +774,7 @@ std::array<float, 3> get_distance(int angle_offset_mode)
   return distances;
 }
 // Get distance values for different angles
+
 DistanceScanResult get_distance_new(int angle_offset_mode, bool regressTest)
 {
   DistanceScanResult result{{.97f, .98f, .99f}, 0, 0};
@@ -828,8 +826,8 @@ DistanceScanResult get_distance_new(int angle_offset_mode, bool regressTest)
   Serial.printf("trace enabled ");
   Serial.printf("left %f ", result.distances[READ_LEFT]);
   Serial.printf("center %f ", result.distances[READ_CENTER]);
-  Serial.printf("right %f \n", result.distances[READ_RIGHT]);
-  Serial.printf("attempts %d fails %d \n", result.attempts , result.pingFailed);
+  Serial.printf("right %f ", result.distances[READ_RIGHT]);
+  Serial.printf("attempts %d fails %d \n", result.attempts, result.pingFailed);
 #endif
   return result;
 }
@@ -1238,7 +1236,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
 }
 
 bool postDistanceReadings(const std::array<float, 3> &distances,
-                          std::string extra,int fails)
+                          std::string extra, int stats)
 {
   if (WiFi.status() != WL_CONNECTED)
   {
@@ -1258,6 +1256,7 @@ bool postDistanceReadings(const std::array<float, 3> &distances,
   payloadDocument["center"] = String(distances[READ_CENTER], 2).toFloat();
   payloadDocument["right"] = String(distances[READ_RIGHT], 2).toFloat();
   payloadDocument["extra"] = extra.c_str();
+  payloadDocument["stats"] = String(stats);
   String payload;
   serializeJson(payloadDocument, payload);
 
@@ -1287,27 +1286,31 @@ bool postDistanceReadings(const std::array<float, 3> &distances,
  * @brief Performs an HTTP GET request.
  *
  * @param url Null-terminated URL to request.
- * @return The response body for HTTP 200; otherwise an empty string. Restarts
- *         the ESP32 if the request fails with a transport error.
+ * @return The response body for HTTP 200; otherwise an empty string. Failures
+ *         are logged and do not restart the ESP32.
  */
 String performHttpGet(const char *url)
 {
-  String payload = "";
+  if (!http.begin(url))
+  {
+    Serial.printf("HTTP GET failed to initialize for %s\n", url);
+    return "";
+  }
 
-  http.begin(url);
-  int httpResponseCode = http.GET();
+  const int httpResponseCode = http.GET();
   if (httpResponseCode != HTTP_CODE_OK)
   {
     Serial.printf("HTTP GET failed %s with code: %d\n", url, httpResponseCode);
-    if (httpResponseCode < 0)
-    {
-      ESP.restart();
-    }
+    if (httpResponseCode > 0)
+      Serial.printf("HTTP GET response: %s\n", http.getString().c_str());
+    http.end();
+    return "";
   }
-  else
-    payload = http.getString();
+
+  const String payload = http.getString();
+#define DEBUG_PHP
 #ifdef DEBUG_PHP
-  Serial.printf("url: %s Payload: %s\n", url, response.c_str());
+  Serial.printf("url: %s Payload: %s\n", url, payload.c_str());
 #endif
   http.end();
   return payload;
