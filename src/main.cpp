@@ -61,7 +61,7 @@
 #define SSD_ADDR 0x3c
 #define STOP 0
 
-#define REG_TEST
+//] #define REGRESS_TEST
 
 // global vars
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
@@ -111,7 +111,6 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 // tasks without needing a mutex just to access the flag.
 std::atomic<bool> ir_override_active{false};
 std::atomic<bool> servo_override_active{false};
-std::atomic<bool> replay_from_start_requested{false};
 std::atomic<int> turn_signal_direction{TURN_SIGNAL_NONE};
 std::atomic<int> ir_motor_speed{HW_DRIVE_SPEED};
 bool ir_reverse_active = false;
@@ -130,7 +129,6 @@ struct DistanceScanResult
   std::array<float, 3> distances;
   int attempts;
   int pingFailed;
-  bool valid;
 };
 float distance[3];
 int get_Photosensitive(void);
@@ -248,19 +246,19 @@ void setup()
     requestBuzzerAlert(1, 1);
 
   WiFi_Setup_STA();
+  const char *url = "http://192.168.1.9/truncate.php";
+  performHttpGet(url);
 
   ssd_available = checkSSD();
   ir_override_active.store(true); // park mode
-#ifndef REG_TEST
+
   if (get_Sonar(1).distance < START_SERVO_SCAN)
     servo_override_active.store(true);
   else
     servo_override_active.store(false);
 
   Serial.printf("servo override %s\n", servo_override_active.load() ? "true" : "false");
-#else
-  Serial.printf("Regression Test \n");
-#endif
+
 #if DISABLE_MOTORS
   Serial.println("Motor Disabled");
 #endif
@@ -270,7 +268,7 @@ void setup()
 void loop()
 {
   //  ClientConnected();
-
+// #define REG_TEST
 #ifdef REG_TEST
   bool reg_test = 1;
 #else
@@ -289,12 +287,10 @@ void loop()
   const int slowDown_speed = drive_speed; //- 1000;
 
   const auto distance_result = get_distance_new(1, reg_test);
-  if (!distance_result.valid)
-    return;
-
   const auto &distance = distance_result.distances;
   const auto &attempts = distance_result.attempts;
   const auto &failedAttempts = distance_result.pingFailed;
+
   // only the center is measured  when distance > 100cm
   if (distance[READ_CENTER] > OBSTACLE_DISTANCE) // There is no obstacle within 60cm of the front of the car
   {
@@ -310,48 +306,51 @@ void loop()
 #endif
     delay(20);
   }
-  Motor_Move(STOP, STOP, STOP, STOP); // to judge the situation
-
-  const auto distance_wide_result = reg_test ? distance_result : get_distance_new(2, reg_test);
-  const auto &distance_wide = distance_wide_result.distances;
-  if (distance_wide[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
-  {
-    msg = "2:too close to the obstacle";
-    if (!moveIfAutonomous(-slowDown_speed, -slowDown_speed, -slowDown_speed, -slowDown_speed))
-      return;
-  }
-  else if (distance_wide[READ_LEFT] < distance_wide[READ_RIGHT]) // && distance_wide[READ_LEFT] < OBSTACLE_DISTANCE)
-  {
-    msg = "2: obstacle on the left";
-    if (!moveIfAutonomous(slowDown_speed, slowDown_speed, -slowDown_speed, -slowDown_speed))
-      return;
-    //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -slowDown_speed, -slowDown_speed, slowDown_speed, slowDown_speed, 4);
-  }
-  else if (distance_wide[READ_LEFT] >= distance_wide[READ_RIGHT]) // && distance_wide[READ_RIGHT] < OBSTACLE_DISTANCE)
-  {
-    msg = "2: obstacle on the right";
-    if (!moveIfAutonomous(-slowDown_speed, -slowDown_speed, slowDown_speed, slowDown_speed))
-      return;
-    // performAutonomousTurn(TURN_SIGNAL_LEFT, slowDown_speed, slowDown_speed, -slowDown_speed, -slowDown_speed, 3);
-  }
   else
   {
-    msg = "2:clear"; // There are no obstacles around
-    if (!moveIfAutonomous(slowDown_speed, slowDown_speed, slowDown_speed, slowDown_speed))
-      return;
-  }
+    const auto distance_wide_result = reg_test ? distance_result : get_distance_new(2, reg_test);
+    const auto &distance_wide = distance_wide_result.distances;
+
+    Motor_Move(STOP, STOP, STOP, STOP); // to judge the situation
+
+    if (distance_wide[1] < OBSTACLE_DISTANCE_LOW) // The car got too close to the obstacle
+    {
+      msg = "2:too close to the obstacle";
+      if (!moveIfAutonomous(-slowDown_speed, -slowDown_speed, -slowDown_speed, -slowDown_speed))
+        return;
+    }
+    else if (distance_wide[READ_LEFT] < distance_wide[READ_RIGHT]) // && distance_wide[READ_LEFT] < OBSTACLE_DISTANCE)
+    {
+      msg = "2: obstacle on the left";
+      if (!moveIfAutonomous(slowDown_speed, slowDown_speed, -slowDown_speed, -slowDown_speed))
+        return;
+      //  performAutonomousTurn(TURN_SIGNAL_RIGHT, -slowDown_speed, -slowDown_speed, slowDown_speed, slowDown_speed, 4);
+    }
+    else if (distance_wide[READ_LEFT] >= distance_wide[READ_RIGHT]) // && distance_wide[READ_RIGHT] < OBSTACLE_DISTANCE)
+    {
+      msg = "2: obstacle on the right";
+      if (!moveIfAutonomous(-slowDown_speed, -slowDown_speed, slowDown_speed, slowDown_speed))
+        return;
+      // performAutonomousTurn(TURN_SIGNAL_LEFT, slowDown_speed, slowDown_speed, -slowDown_speed, -slowDown_speed, 3);
+    }
+    else
+    {
+      msg = "2:clear"; // There are no obstacles around
+      if (!moveIfAutonomous(slowDown_speed, slowDown_speed, slowDown_speed, slowDown_speed))
+        return;
+    }
 
 #ifdef POST_DST
-  postDistanceReadings(std::array<float,
-                                  3>{{distance_wide[READ_LEFT],
-                                      distance_wide[READ_CENTER], distance_wide[READ_RIGHT]}},
-                       msg, failedAttempts);
+    postDistanceReadings(std::array<float,
+                                    3>{{distance_wide[READ_LEFT],
+                                        distance_wide[READ_CENTER], distance_wide[READ_RIGHT]}},
+                         msg, failedAttempts);
 #else
-  Serial.printf("%s\n", msg.c_str());
+    Serial.printf("%s\n", msg.c_str());
 #endif
-  delay(200);
+    delay(200);
+  }
 }
-
 
 void loop_save()
 {
@@ -778,7 +777,7 @@ std::array<float, 3> get_distance(int angle_offset_mode)
 
 DistanceScanResult get_distance_new(int angle_offset_mode, bool regressTest)
 {
-  DistanceScanResult result{{.97f, .98f, .99f}, 0, 0, false};
+  DistanceScanResult result{{.97f, .98f, .99f}, 0, 0};
   if (!regressTest)
   {
     Servo_1_Angle(90);
@@ -808,37 +807,28 @@ DistanceScanResult get_distance_new(int angle_offset_mode, bool regressTest)
       result.attempts += right_reading.attempts;
       result.pingFailed += right_reading.attemptsFailed;
     }
-    result.valid = true;
   }
   else
   {
     static uint64_t last_read_id = 0;
-    if (replay_from_start_requested.exchange(false))
-    {
-      last_read_id = 0;
-      Serial.println("Restarting MySQL distance replay from the first row");
-    }
-
-    Serial.printf("cursor id %llu\n", static_cast<unsigned long long>(last_read_id));
-    if (getMysqlDistances(result.distances, last_read_id))
-      result.valid = true;
-    else
+    Serial.printf("last id %d\n", last_read_id);
+    if (!getMysqlDistances(result.distances, last_read_id))
     {
       turn_signal_direction.store(TURN_SIGNAL_NONE);
       moveIfAutonomous(0, 0, 0, 0);
-      ir_override_active.store(true);
+      ESP.restart();
     }
-    delay(1000);
+    delay(200);
   }
 
-  if (result.valid)
-  {
-    Serial.printf("trace enabled ");
-    Serial.printf("left %f ", result.distances[READ_LEFT]);
-    Serial.printf("center %f ", result.distances[READ_CENTER]);
-    Serial.printf("right %f ", result.distances[READ_RIGHT]);
-    Serial.printf("attempts %d fails %d \n", result.attempts, result.pingFailed);
-  }
+#define TRACE
+#ifdef TRACE
+  Serial.printf("trace enabled ");
+  Serial.printf("left %f ", result.distances[READ_LEFT]);
+  Serial.printf("center %f ", result.distances[READ_CENTER]);
+  Serial.printf("right %f ", result.distances[READ_RIGHT]);
+  Serial.printf("attempts %d fails %d \n", result.attempts, result.pingFailed);
+#endif
   return result;
 }
 /**
@@ -1168,7 +1158,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
   char after_id[21];
   snprintf(after_id, sizeof(after_id), "%llu",
            static_cast<unsigned long long>(last_read_id));
-  Serial.printf("requesting row after id %s\n", after_id);
+  Serial.printf("row %s\n", after_id);
   const String endpoint = String("http://192.168.1.9/latest_distance.php?after_id=") + after_id;
 
   if (!http.begin(endpoint))
@@ -1180,7 +1170,7 @@ bool getMysqlDistances(std::array<float, 3> &distances, uint64_t &last_read_id)
   const int httpResponseCode = http.GET();
   if (httpResponseCode == 204)
   {
-    Serial.printf("No unread MySQL distance row after id %s\n", after_id);
+    // Serial.println("No unread MySQL distance row");
     http.end();
     return false;
   }
@@ -1693,7 +1683,6 @@ bool Restore_After_Emergency_Stop(void)
   Motor_Move(0, 0, 0, 0);
   motorEmergencyStopLatched.store(false, std::memory_order_relaxed);
   turn_signal_direction.store(TURN_SIGNAL_NONE);
-  replay_from_start_requested.store(true);
   ir_override_active.store(false);
   xSemaphoreGive(xMutex_IR);
   Serial.println("Emergency stop released; autonomous mode resumed");
