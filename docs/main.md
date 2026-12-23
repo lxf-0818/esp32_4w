@@ -30,7 +30,9 @@ The active `loop()` selects its distance source in this order:
   latest unread database row every 500 ms and passes it to
   `applyDistanceSteering()`.
 - **Regression input**, when MySQL steering is off and `REGRESS_TEST` is
-  defined, reads the next SQL row with `readDistancefromMySQL()`.
+  defined, reads the next SQL row with `get_distance_new()`. When no row is
+  available or a read fails, it stops and enters IR override; the IR resume
+  command starts playback again from the first row.
 - **Live sonar**, otherwise, measures distances with `get_distance(1)`.
 
 The active loop compares center readings against 40 cm and low readings

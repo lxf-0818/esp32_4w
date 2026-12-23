@@ -43,6 +43,7 @@
 #include "camera_pins.h"
 
 #define RECV_PIN 0 // Infrared receiving pin
+                   // #define REG_TEST
 // #define POST_DST
 #define USE_MYSQL_DISTANCE_STEERING 0
 #ifndef DISTANCE_API_KEY
@@ -61,8 +62,6 @@
 #define SSD_ADDR 0x3c
 #define STOP 0
 
-//] #define REGRESS_TEST
-
 // global vars
 constexpr uint32_t TURN_SIGNAL_BLINK_MS = 250;
 constexpr int TURN_SIGNAL_NONE = 0;
@@ -78,11 +77,7 @@ constexpr int DRIVE_SPEED = 1000;
 constexpr int HW_TURN_SPEED = 1000;
 constexpr int TURN_SPEED = 600;
 constexpr uint32_t IR_RELEASE_TIMEOUT_MS = 250;
-#ifdef REGRESS_TEST
-constexpr uint32_t TURN_90_MS = 400;
-#else
 constexpr uint32_t TURN_90_MS = 200;
-#endif
 constexpr uint32_t REVERSE_DURATION_MS = 700;
 constexpr int MOTOR_SPEED = 2000;
 constexpr UBaseType_t BUZZER_ALERT_QUEUE_LENGTH = 4;
@@ -246,8 +241,8 @@ void setup()
     requestBuzzerAlert(1, 1);
 
   WiFi_Setup_STA();
-  const char *url = "http://192.168.1.9/truncate.php";
-  performHttpGet(url);
+  // const char *url = "http://192.168.1.9/truncate.php";
+  // performHttpGet(url);
 
   ssd_available = checkSSD();
   ir_override_active.store(true); // park mode
@@ -263,12 +258,15 @@ void setup()
   Serial.println("Motor Disabled");
 #endif
   Serial.println("hello world");
-  Servo_2_Angle(80);
+#ifdef REG_TEST
+  Serial.printf("Regression Test")
+#endif
+      Servo_2_Angle(80);
 }
 void loop()
 {
   //  ClientConnected();
-// #define REG_TEST
+
 #ifdef REG_TEST
   bool reg_test = 1;
 #else
@@ -287,6 +285,9 @@ void loop()
   const int slowDown_speed = drive_speed; //- 1000;
 
   const auto distance_result = get_distance_new(1, reg_test);
+  if (ir_override_active.load())
+    return;
+
   const auto &distance = distance_result.distances;
   const auto &attempts = distance_result.attempts;
   const auto &failedAttempts = distance_result.pingFailed;
@@ -811,12 +812,16 @@ DistanceScanResult get_distance_new(int angle_offset_mode, bool regressTest)
   else
   {
     static uint64_t last_read_id = 0;
-    Serial.printf("last id %d\n", last_read_id);
+    Serial.printf("last id %llu\n",
+                  static_cast<unsigned long long>(last_read_id));
     if (!getMysqlDistances(result.distances, last_read_id))
     {
       turn_signal_direction.store(TURN_SIGNAL_NONE);
       moveIfAutonomous(0, 0, 0, 0);
-      ESP.restart();
+      last_read_id = 0;
+      Serial.println("MySQL distance read all rows; pausing until IR resume");
+      ir_override_active.store(true);
+      return result;
     }
     delay(200);
   }

@@ -11,9 +11,11 @@ in a clear area.
 - `USE_MYSQL_DISTANCE_STEERING` is currently `0`.
 - With `REGRESS_TEST` commented out, `loop()` uses live `get_distance(1)`.
 - With `REGRESS_TEST` enabled and MySQL steering disabled, `loop()` reads SQL
-  rows through `readDistancefromMySQL()`. It can consume rows as quickly as the
-  HTTP request completes; unlike MySQL steering mode, it has no 500 ms poll
-  interval. Feed it one row at a time.
+  rows through `get_distance_new()`. After the last row or a failed read, it
+  stops and enters IR override; using the IR resume command resets playback to
+  the first row. It can consume rows as quickly as the HTTP request completes;
+  unlike MySQL steering mode, it has no 500 ms poll interval. Feed it one row
+  at a time.
 - `POST_DST` is enabled in the source. When using SQL rows for regression,
   disable `POST_DST` so each input is not posted back as a new database row.
 - With `USE_MYSQL_DISTANCE_STEERING` enabled, rows are polled every 500 ms and
@@ -89,7 +91,7 @@ to `50.00`.
 | --- | --- | --- |
 | LOOP-01 | IR override active before `loop()` begins | The loop delays 10 ms and returns without taking a new reading |
 | LOOP-02 | Local/regression action passes through `moveIfAutonomous()` while IR override is active | The motor command is rejected |
-| LOOP-03 | No unread MySQL row or a failed MySQL read | MySQL path sets the turn signal to none and requests a stop |
+| LOOP-03 | No unread SQL row or a failed read in regression mode | The loop stops, enters IR override, and resets its cursor; IR resume starts at the first row |
 | LOOP-04 | MySQL row has valid distances in the inclusive `0` to `300` cm range | The row is passed to the steering logic |
 | LOOP-05 | MySQL response is malformed, missing required data, or outside range | The response is rejected; the MySQL path requests a stop |
 
